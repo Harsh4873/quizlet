@@ -15,7 +15,7 @@ Explicit user imports into any exam deck carry a `quizlet-import: user` front-ma
 Shared collection: `recall_users/{vaultId}/sets` (same ruleset as Research).
 
 - Signed-out sessions and rejected Google accounts keep an empty set list. The exam decks and Basil are written into the library only after owner-vault membership resolves, then they sync to `recall_users/{vaultId}/sets`.
-- The registry in `src/lib/sample.ts` supplies `exam-1-627`, `exam-2-627`, and `exam-3-627`. Each missing exam deck gets its bundled markdown. User imports marked `quizlet-import: user` persist.
+- The registry in `src/lib/sample.ts` supplies `exam-1-627`, `exam-2-627`, `exam-3-627`, and `final-627`. Each missing exam deck gets its bundled markdown. User imports marked `quizlet-import: user` persist.
 - Ensure `owner-basil-cs-stats` (Basil CS/stats, Ioerger Sep 2026) exists from `src/lib/basil-cs-stats.md` when that owner library is missing it or the set is empty. A deleted copy stays deleted. Other `owner-*` markdown is not overwritten.
 - Never tombstone `paper-*` sets (Research) or `owner-*` sets (private vault flashcards).
 - Tombstone sets outside the exam registry and the `paper-*` and `owner-*` prefixes.
