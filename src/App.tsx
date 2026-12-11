@@ -526,7 +526,8 @@ export default function App() {
       </main>
 
       <footer className="app-footer">
-        Flashcards stay on this device. Turn on Sync only if you want them on your other devices.
+        Flashcards stay on this device. Turn on Sync only if you want them on your other devices.{' '}
+        <a className="footer-docs-link" href={`${import.meta.env.BASE_URL}documentation/`}>Docs</a>
       </footer>
     </div>
   );

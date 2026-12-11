@@ -214,6 +214,12 @@ button {
   padding: 18px 16px calc(26px + env(safe-area-inset-bottom, 0px));
 }
 
+.footer-docs-link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .notice {
   background: var(--amber-soft);
   color: var(--amber);

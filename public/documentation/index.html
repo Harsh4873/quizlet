@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cut">
+<title>Quizlet · Documentation</title>
+<meta name="description" content="A private flashcard app that turns markdown notes into flashcards, quizzes, fill-in blanks and timed matching, with a simple mastery ladder.">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex,nofollow">
+<style>
+/* harsh.bet docs kit v1. One self-contained page per app; edit --accent per app. */
+:root{
+  --accent:#0f766e;--accent-ink:var(--accent);
+  --bg:#f7f7f5;--panel:#ffffff;--panel-2:#f1f1ee;--ink:#17181b;--ink-2:#4a4d55;--ink-3:#7a7e88;
+  --line:#e3e3df;--code:#f3f2ee;--shadow:0 1px 2px rgba(0,0,0,.04),0 8px 24px rgba(0,0,0,.05);
+  --soft:color-mix(in oklab,var(--accent) 12%,transparent);
+  --soft-2:color-mix(in oklab,var(--accent) 22%,transparent);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --r:14px;
+}
+@media (prefers-color-scheme:dark){:root{--accent-ink:color-mix(in oklab,var(--accent) 50%,#fff);
+  --bg:#0e0f12;--panel:#16181d;--panel-2:#1c1f25;--ink:#eceef2;--ink-2:#b7bcc6;--ink-3:#868c98;
+  --line:#272b33;--code:#1b1e24;--shadow:0 1px 2px rgba(0,0,0,.3),0 8px 24px rgba(0,0,0,.25);
+}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);overflow-x:hidden}
+a{color:var(--accent-ink);text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;z-index:9;background:var(--panel);padding:8px 12px}
+
+/* top bar */
+.bar{position:sticky;top:0;z-index:5;backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px);
+  background:color-mix(in oklab,var(--bg) 82%,transparent);border-bottom:1px solid var(--line);padding-top:env(safe-area-inset-top)}
+.bar-in{max-width:1180px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:10px 20px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;color:var(--ink);text-decoration:none;min-width:0}
+.dot{width:22px;height:22px;border-radius:7px;background:var(--accent);box-shadow:inset 0 0 0 1px rgba(255,255,255,.25);flex:none}
+.brand small{color:var(--ink-3);font-weight:500}
+.bar .sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);text-decoration:none;font-size:14px;font-weight:550;white-space:nowrap}
+.btn:hover{border-color:var(--accent-ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent-ink);color:#fff}
+
+/* hero */
+.hero{max-width:1180px;margin:0 auto;padding:44px 20px 8px}
+.eyebrow{display:inline-flex;gap:8px;align-items:center;font:600 12px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;
+  color:var(--accent-ink);background:var(--soft);padding:7px 10px;border-radius:999px}
+.hero h1{font-size:clamp(32px,6vw,54px);line-height:1.05;letter-spacing:-.02em;margin:16px 0 10px}
+.hero p.lede{font-size:clamp(17px,2.2vw,20px);color:var(--ink-2);max-width:760px;margin:0}
+.meta{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.chip{font-size:13px;padding:5px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);color:var(--ink-2)}
+
+/* layout */
+.wrap{max-width:1180px;margin:0 auto;padding:24px 20px 80px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:48px}
+nav.toc{position:sticky;top:76px;align-self:start;max-height:calc(100vh - 96px);overflow:auto;font-size:14px}
+nav.toc b{display:block;font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--ink-3);margin-bottom:8px}
+nav.toc a{display:block;padding:6px 10px;border-left:2px solid var(--line);color:var(--ink-2);text-decoration:none}
+nav.toc a.on{color:var(--ink);border-left-color:var(--accent-ink);background:var(--soft);border-radius:0 8px 8px 0}
+nav.toc details summary{display:none}
+main{min-width:0}
+section{scroll-margin-top:80px;padding-top:8px;margin-bottom:56px}
+h2{font-size:clamp(24px,3.2vw,30px);letter-spacing:-.01em;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+h2 .n{font:600 13px/1 var(--mono);color:var(--accent-ink);background:var(--soft);padding:6px 8px;border-radius:8px}
+h3{font-size:19px;margin:28px 0 8px}
+h4{font-size:15px;margin:18px 0 6px;color:var(--ink-2);text-transform:uppercase;letter-spacing:.06em}
+.sub{color:var(--ink-2);margin:0 0 18px}
+p,li{color:var(--ink)}
+ul,ol{padding-left:22px}
+li+li{margin-top:4px}
+hr{border:0;border-top:1px solid var(--line);margin:28px 0}
+
+/* cards */
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 16px 14px;box-shadow:var(--shadow)}
+.card h4{margin:0 0 6px;text-transform:none;letter-spacing:0;font-size:16px;color:var(--ink)}
+.card p{margin:0;color:var(--ink-2);font-size:15px}
+.card .ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--soft);color:var(--accent-ink);margin-bottom:10px;font-size:18px}
+.stat{font:700 clamp(24px,3vw,30px)/1.1 var(--sans);letter-spacing:-.02em}
+.stat+small{color:var(--ink-3);font-size:13px}
+
+/* flow diagram */
+.flow{display:flex;align-items:stretch;gap:0;margin:20px 0;overflow-x:auto;padding-bottom:4px}
+.flow .step{flex:1 1 0;min-width:150px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px;position:relative}
+.flow .step b{display:block;font-size:15px}
+.flow .step span{display:block;color:var(--ink-2);font-size:13.5px;margin-top:4px}
+.flow .step .k{font:600 11px/1 var(--mono);color:var(--accent-ink);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px;display:block}
+.flow .arrow{flex:0 0 28px;display:grid;place-items:center;color:var(--ink-3)}
+.flow .arrow::before{content:"→";font-size:20px}
+@media (max-width:760px){.flow{flex-direction:column}.flow .arrow{flex-basis:26px}.flow .arrow::before{content:"↓"}}
+
+/* callouts */
+.note{border:1px solid var(--soft-2);background:var(--soft);border-radius:var(--r);padding:14px 16px;margin:18px 0}
+.note.warn{border-color:color-mix(in oklab,#d97706 40%,transparent);background:color-mix(in oklab,#d97706 10%,transparent)}
+.note b:first-child{display:block;margin-bottom:2px}
+.note p{margin:4px 0 0}
+
+/* math */
+.eq{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;padding:14px 16px;margin:14px 0;overflow-x:auto}
+.eq math{font-size:1.15em}
+.eq .cap{display:block;font-size:13px;color:var(--ink-3);margin-top:8px}
+math{font-family:"STIX Two Math","Cambria Math","Latin Modern Math",serif}
+
+/* tables */
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r);margin:16px 0;background:var(--panel)}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-3);background:var(--panel-2)}
+tr:last-child td{border-bottom:0}
+td code,li code,p code{font:13.5px var(--mono);background:var(--code);padding:1px 5px;border-radius:5px;word-break:break-word}
+pre{background:var(--code);border:1px solid var(--line);border-radius:10px;padding:14px;overflow-x:auto;font:13px/1.55 var(--mono)}
+
+/* key-value + tags */
+dl.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 18px;margin:14px 0}
+dl.kv dt{font-weight:600}
+dl.kv dd{margin:0;color:var(--ink-2)}
+@media (max-width:560px){dl.kv{grid-template-columns:1fr}dl.kv dd{margin-bottom:8px}}
+.tag{display:inline-block;font:600 12px/1 var(--sans);padding:5px 8px;border-radius:6px;background:var(--panel-2);border:1px solid var(--line);color:var(--ink-2);margin:2px 4px 2px 0}
+.tag.a{background:var(--soft);border-color:var(--soft-2);color:var(--accent-ink)}
+
+/* numbered steps */
+ol.steps{list-style:none;padding:0;counter-reset:s;margin:16px 0}
+ol.steps>li{counter-increment:s;position:relative;padding:2px 0 14px 44px;margin:0}
+ol.steps>li::before{content:counter(s);position:absolute;left:0;top:0;width:28px;height:28px;border-radius:50%;background:var(--soft);color:var(--accent-ink);font:700 13px/28px var(--sans);text-align:center}
+ol.steps>li::after{content:"";position:absolute;left:13.5px;top:32px;bottom:2px;width:1px;background:var(--line)}
+ol.steps>li:last-child::after{display:none}
+
+/* faq */
+details.faq{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:10px 0}
+details.faq summary{cursor:pointer;font-weight:600;list-style:none}
+details.faq summary::-webkit-details-marker{display:none}
+details.faq summary::after{content:"+";float:right;color:var(--ink-3)}
+details.faq[open] summary::after{content:"–"}
+figure{margin:18px 0}
+figure svg{max-width:100%;height:auto;display:block}
+figcaption{font-size:13px;color:var(--ink-3);margin-top:6px}
+
+footer{border-top:1px solid var(--line);color:var(--ink-3);font-size:14px}
+footer .in{max-width:1180px;margin:0 auto;padding:24px 20px calc(32px + env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
+
+/* phone */
+@media (max-width:900px){
+  .wrap{grid-template-columns:1fr;gap:12px;padding-top:12px}
+  nav.toc{position:static;max-height:none}
+  nav.toc details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+  nav.toc details summary{display:block;cursor:pointer;font-weight:600}
+  nav.toc b{display:none}
+  nav.toc details[open] summary{margin-bottom:8px}
+  .hero{padding-top:28px}
+  .brand small{display:none}
+}
+@media print{.bar,nav.toc{display:none}.wrap{display:block}body{background:#fff}}
+</style>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header class="bar"><div class="bar-in">
+  <a class="brand" href="../"><span class="dot" aria-hidden="true"></span>Quizlet <small>Documentation</small></a>
+  <span class="sp"></span>
+  <a class="btn primary" href="../">Open Quizlet</a>
+</div></header>
+
+<div class="hero">
+  <span class="eyebrow">Documentation</span>
+  <h1>Quizlet</h1>
+  <p class="lede">A private flashcard app that turns markdown notes into flashcards, quizzes, fill-in blanks and timed matching, with a simple mastery ladder.</p>
+  <div class="meta"><span class="chip">harsh.bet/quizlet</span><span class="chip">Updated December 11, 2026</span></div>
+</div>
+
+<div class="wrap">
+  <nav class="toc" aria-label="On this page"><details open><summary>Contents</summary><b>On this page</b>
+    <!-- TOC links are filled in by the script below from the section headings -->
+  </details></nav>
+  <main id="content">
+    <section id="overview">
+      <h2>Overview</h2>
+      <p class="sub">Quizlet is a private flashcard app that turns plain markdown notes into five study modes. Every card, quiz question and fill-in blank is derived from the deck text in the browser, and a simple mastery ladder tracks what you know.</p>
+      <div class="grid">
+        <div class="card"><div class="ico">📖</div><h4>Notes</h4><p>The deck rendered as a readable page with an outline, a key-terms glossary, read-aloud and a note composer.</p></div>
+        <div class="card"><div class="ico">🃏</div><h4>Flashcards</h4><p>Flip, swipe or use the keyboard. Filter by weak or starred cards and by where you study.</p></div>
+        <div class="card"><div class="ico">✅</div><h4>Quiz</h4><p>Four-option multiple choice built from the deck, with distractors chosen to be plausible.</p></div>
+        <div class="card"><div class="ico">✏️</div><h4>Blanks</h4><p>Type the missing word or phrase. Small typos are forgiven; near misses get one retry.</p></div>
+        <div class="card"><div class="ico">🧩</div><h4>Match</h4><p>A timed round pairing six terms with their definitions. Your best time is kept.</p></div>
+        <div class="card"><div class="ico">📥</div><h4>Import</h4><p>Paste markdown, or upload a <code>.pptx</code>, <code>.md</code>, <code>.txt</code> or exported <code>.json</code>. Slides convert in the browser.</p></div>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="stat">5</div><small>study modes from one markdown source</small></div>
+        <div class="card"><div class="stat">4</div><small>mastery levels per card: unseen, learning, almost, mastered</small></div>
+        <div class="card"><div class="stat">0</div><small>servers that read your notes. Card generation is local; Sync only stores the deck.</small></div>
+        <div class="card"><div class="stat">40 MB</div><small>largest slide deck the importer accepts (up to 400 slides)</small></div>
+      </div>
+      <div class="note"><b>Private by design</b><p>Decks appear only after you turn on Sync with an approved Google account. A signed-out visit, or any account outside the owner vault, sees an empty library. The app is a personal study tool, so this page describes how it works rather than what the decks contain.</p></div>
+    </section>
+
+    <section id="use">
+      <h2>How to use it</h2>
+      <p class="sub">The study loop is: open a deck, read it, then drill it until the mastery bar fills.</p>
+      <div class="flow">
+        <div class="step"><span class="k">Sign in</span><b>Turn on Sync</b><span>Sign in with Google from the Sync button. Approved accounts load the shared library.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Pick</span><b>Open a deck</b><span>Cards lists decks in folders, with a card count on each row.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Read</span><b>Notes</b><span>Skim the outline and glossary, or have the page read aloud.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Drill</span><b>Cards, Quiz, Blanks, Match</b><span>Every answer moves the card up or down the mastery ladder.</span></div>
+      </div>
+      <ol class="steps">
+        <li><b>Find a card.</b> When a single deck is loaded, the Cards page shows a searchable index of every card with its number and kind. Tap one to jump straight to it in Flashcards.</li>
+        <li><b>Use the tabs.</b> Inside a deck, the tabs switch between Notes, Flashcards, Quiz, Blanks and Match. Blanks is hidden when the deck has no fill-in sentences. The header shows term and blank counts and a mastery bar.</li>
+        <li><b>Focus on what is weak.</b> Flashcards, Quiz and Blanks all put or keep weak cards (anything below “mastered”) first or let you study only them.</li>
+        <li><b>Edit in place.</b> The pencil button opens the deck’s source markdown. Saving re-derives every card; the download button exports the deck as JSON.</li>
+      </ol>
+      <h3>Keyboard and touch</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Where</th><th>Input</th><th>Action</th></tr></thead>
+        <tbody>
+          <tr><td>Flashcards</td><td>Space or Enter</td><td>Flip the card</td></tr>
+          <tr><td>Flashcards</td><td>← / →</td><td>Previous / next card</td></tr>
+          <tr><td>Flashcards (flipped)</td><td>1 / 2</td><td>Mark “still learning” / “got it”</td></tr>
+          <tr><td>Flashcards (touch)</td><td>Tap (moves under 8 px)</td><td>Flip</td></tr>
+          <tr><td>Flashcards (touch)</td><td>Horizontal swipe over 72 px</td><td>Grade: right = got it, left = missed</td></tr>
+          <tr><td>Blanks</td><td>Enter</td><td>Check the answer, then go to the next blank</td></tr>
+        </tbody>
+      </table></div>
+    </section>
+
+    <section id="features">
+      <h2>Features in detail</h2>
+      <h3>Notes</h3>
+      <p>The deck is rendered from markdown with headings, lists, tables, images and diagram figures. An outline (headings up to level 3) and a key-terms glossary sit beside it. <b>Read aloud</b> uses the browser’s speech synthesis, splits the text into sentence-sized pieces (long clauses are chopped at commas and dashes near 240 characters), highlights the block being read and offers 0.75×, 1×, 1.25× and 1.5× speeds. The <b>note composer</b> accepts typed or dictated text (browser speech recognition, where available) and appends it under an “Added notes” heading, after which every mode is refreshed from the new text.</p>
+      <h3>Flashcards</h3>
+      <dl class="kv">
+        <dt>Filter</dt><dd>All, Weak (not yet mastered) or Starred.</dd>
+        <dt>Place</dt><dd>All, Gym or Examples, from the deck’s <code>##</code> headings (see the table below).</dd>
+        <dt>Front</dt><dd>Show the prompt or the answer first.</dd>
+        <dt>Shuffle</dt><dd>Reorders the round with a seeded random generator, so a round stays stable while you work through it.</dd>
+        <dt>Star</dt><dd>Marks a card for the Starred filter. Stars sync with progress.</dd>
+      </dl>
+      <div class="tbl"><table>
+        <thead><tr><th>Deck heading</th><th>Card label</th><th>Place</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>## Terms</code></td><td>Term</td><td><span class="tag a">Gym</span></td><td>Short recall you can say out loud</td></tr>
+          <tr><td><code>## Rules</code></td><td>Rule</td><td><span class="tag a">Gym</span></td><td>Short recall</td></tr>
+          <tr><td><code>## Theorems</code></td><td>Theorem</td><td><span class="tag a">Gym</span></td><td>Short recall</td></tr>
+          <tr><td><code>## Examples</code></td><td>Example</td><td><span class="tag">Desk</span></td><td>Worked problems that need paper</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Quiz</h3>
+      <p>Choose 5, 10 (the default), 20 or all questions, and optionally weak cards only. Each question has the correct option and up to three distractors; a question is skipped if fewer than two distractors can be found. Answering records right or wrong on that card.</p>
+      <h3>Blanks</h3>
+      <p>Weak blanks come first, then the rest, each group shuffled once per round. A hint shows the first letter, the number of letters and the number of words. Revealing the answer counts as a miss. A round ends with a got/missed tally and a “Go again” button.</p>
+      <h3>Match</h3>
+      <p>Needs at least three term cards. A round samples up to six pairs and shuffles the twelve tiles. The timer starts on the first tap. When every pair is matched, pairs you never mismatched count as correct answers and fumbled pairs as wrong ones, and the time is saved if it beats the deck’s best.</p>
+      <h3>Library and import</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Input</th><th>What happens</th></tr></thead>
+        <tbody>
+          <tr><td>Paste markdown</td><td>Becomes the selected deck’s source, with an optional title.</td></tr>
+          <tr><td><code>.md</code>, <code>.markdown</code>, <code>.txt</code></td><td>Read as markdown text.</td></tr>
+          <tr><td><code>.json</code></td><td>A set exported from this app (format <code>recall-set</code>); title and markdown are restored.</td></tr>
+          <tr><td><code>.pptx</code></td><td>Unzipped and parsed in the browser. Slides become topic-grouped cards from split concepts, speaker notes, table rows and captioned figures; images are embedded as data URLs so they work offline. Clear glossary definitions also yield reverse and fill-in practice.</td></tr>
+        </tbody>
+      </table></div>
+      <div class="note warn"><b>Imports replace a deck</b><p>An import replaces the selected bundled deck (or fills the private research deck) on this device and in the synced vault. Only one file is read per drop. Importing requires Sync to be on. Imported decks are tagged so they survive the bundled-deck restore on reload and sync.</p></div>
+    </section>
+
+    <section id="authoring">
+      <h2>Writing a deck</h2>
+      <p class="sub">Any markdown works, but these patterns produce the cleanest cards. Extraction runs every time a deck is opened or edited.</p>
+      <div class="tbl"><table>
+        <thead><tr><th>Pattern</th><th>Example shape</th><th>Becomes</th></tr></thead>
+        <tbody>
+          <tr><td>Bold lead</td><td><code>**Term**: definition</code> (also <code>—</code>, <code>::</code>, <code>=</code>, or “is / means / refers to”)</td><td>Term card</td></tr>
+          <tr><td>Colon line</td><td><code>Term: definition</code> (short line or list item)</td><td>Term card</td></tr>
+          <tr><td>Question and answer</td><td><code>Q: …?</code> then <code>A: …</code></td><td>Question card (question always on the front)</td></tr>
+          <tr><td>Table</td><td>First column term, other columns definition</td><td>One card per row</td></tr>
+          <tr><td>Explicit blank</td><td><code>Cloze: text &#123;&#123;answer&#125;&#125; text</code></td><td>Fill-in blank</td></tr>
+          <tr><td>Bold inside prose</td><td>A sentence with a <b>bold</b> phrase</td><td>Fill-in blank on that phrase</td></tr>
+          <tr><td>Heading with prose</td><td><code>## How X works</code> followed by a paragraph</td><td>Section recall card (“How does X work?”)</td></tr>
+          <tr><td>Figure marker</td><td><code>[[fig:id]]</code> in an answer</td><td>A built-in diagram drawn with the card</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Extraction pipeline</h3>
+      <div class="flow">
+        <div class="step"><span class="k">1</span><b>Parse</b><span>Markdown to blocks: headings, paragraphs, lists, quotes, tables.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">2</span><b>Terms</b><span>Bold-lead, colon and Q/A lines, then table rows.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">3</span><b>Sections</b><span>Headings with enough prose become recall prompts.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">4</span><b>Blanks</b><span>Explicit clozes, bold phrases, known terms in sentences, then definitions.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">5</span><b>Stats</b><span>Outline, word count, reading minutes, counts.</span></div>
+      </div>
+      <div class="tbl"><table>
+        <thead><tr><th>Rule</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Term length</td><td>2–80 characters, at most 8 words, no URL, no sentence-ending punctuation</td></tr>
+          <tr><td>Definition length</td><td>at least 4 characters (8 for colon lines)</td></tr>
+          <tr><td>Maximum cards</td><td>2,000 term cards, 24 section cards, 60 blanks per deck</td></tr>
+          <tr><td>Blank sentence</td><td>30–280 characters; the blanked phrase is 2–60 characters and under 48% of the sentence; generic words such as “done” or “status” are never blanked</td></tr>
+          <tr><td>Section answer</td><td>paragraphs of 28+ characters under the heading, stopping near 180 characters, kept only if 35+ characters</td></tr>
+          <tr><td>Skipped sections</td><td>References, acknowledgements, funding, conflicts of interest and similar apparatus produce no cards; glossary, contents and index produce cards but no heading question</td></tr>
+          <tr><td>Duplicates</td><td>Repeated terms merge and keep the longer definition; authored Q/A pairs are kept even when the prompt repeats</td></tr>
+          <tr><td>Reading time</td><td>max(1, round(words / 200)) minutes</td></tr>
+        </tbody>
+      </table></div>
+      <p>Every card id is a hash of its own content (a djb2 hash, written in base 36), so progress follows a card through edits elsewhere in the deck, and resets only when that card’s own wording changes.</p>
+    </section>
+
+    <section id="math">
+      <h2>Scoring and selection math</h2>
+      <p class="sub">There is no spaced-repetition clock. Progress is a four-step ladder per card, and every mode reads and writes the same ladder.</p>
+      <h3>The mastery ladder</h3>
+      <p>Each card stores a box <i>b</i> from 0 to 3, plus seen, correct and wrong counters, a star flag and the time it was last touched. One answer updates the box like this:</p>
+      <div class="eq"><math display="block"><mrow><msup><mi>b</mi><mo>′</mo></msup><mo>=</mo><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mo>min</mo><mo>(</mo><mn>3</mn><mo>,</mo><mspace width="0.2em"/><mo>max</mo><mo>(</mo><mn>1</mn><mo>,</mo><mi>b</mi><mo>)</mo><mo>+</mo><mn>1</mn><mo>)</mo></mtd><mtd><mtext>if correct</mtext></mtd></mtr><mtr><mtd><mn>1</mn></mtd><mtd><mtext>if wrong</mtext></mtd></mtr></mtable></mrow></mrow></math><span class="cap">src/lib/store.ts: recordAnswer. A first correct answer jumps an unseen card straight to “almost”.</span></div>
+      <figure aria-label="Mastery ladder transitions">
+        <svg viewBox="0 0 720 170" role="img" aria-labelledby="ladder-t">
+          <title id="ladder-t">Boxes 0 to 3 with correct answers moving right and wrong answers returning to box 1</title>
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+          <g font-family="inherit" font-size="14" text-anchor="middle">
+            <rect x="20" y="60" width="130" height="54" rx="12" fill="var(--panel-2)" stroke="var(--line)"/>
+            <text x="85" y="84" fill="var(--ink)" font-weight="600">0 · Unseen</text><text x="85" y="103" fill="var(--ink-3)" font-size="12">weak</text>
+            <rect x="200" y="60" width="130" height="54" rx="12" fill="var(--panel-2)" stroke="var(--line)"/>
+            <text x="265" y="84" fill="var(--ink)" font-weight="600">1 · Learning</text><text x="265" y="103" fill="var(--ink-3)" font-size="12">weak</text>
+            <rect x="380" y="60" width="130" height="54" rx="12" fill="var(--panel-2)" stroke="var(--line)"/>
+            <text x="445" y="84" fill="var(--ink)" font-weight="600">2 · Almost</text><text x="445" y="103" fill="var(--ink-3)" font-size="12">weak</text>
+            <rect x="560" y="60" width="140" height="54" rx="12" fill="var(--soft)" stroke="var(--accent)"/>
+            <text x="630" y="84" fill="var(--accent)" font-weight="700">3 · Mastered</text><text x="630" y="103" fill="var(--ink-3)" font-size="12">strong</text>
+          </g>
+          <g fill="none" stroke="var(--accent)" stroke-width="2" color="var(--accent)">
+            <path d="M85 60 C 140 10, 390 10, 445 58" marker-end="url(#ah)"/>
+            <path d="M330 87 H 376" marker-end="url(#ah)"/>
+            <path d="M510 87 H 556" marker-end="url(#ah)"/>
+            <path d="M200 87 C 186 70, 186 104, 198 96" marker-end="url(#ah)"/>
+          </g>
+          <g fill="none" stroke="var(--ink-3)" stroke-width="2" stroke-dasharray="5 4" color="var(--ink-3)">
+            <path d="M445 114 C 420 150, 300 150, 275 116" marker-end="url(#ah)"/>
+            <path d="M630 114 C 600 165, 300 165, 268 116" marker-end="url(#ah)"/>
+          </g>
+          <g font-family="inherit" font-size="12" text-anchor="middle">
+            <text x="265" y="24" fill="var(--accent)">correct</text>
+            <text x="265" y="160" fill="var(--ink-3)">wrong → 1</text>
+          </g>
+        </svg>
+      </figure>
+      <h3>Mastery percentage</h3>
+      <p>The bar in a deck header averages the boxes over all of that deck’s term cards and blanks (<i>n</i> ids), counting missing cards as 0:</p>
+      <div class="eq"><math display="block"><mrow><mtext>mastery</mtext><mo>=</mo><mtext>round</mtext><mo>(</mo><mn>100</mn><mo>·</mo><mfrac><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>n</mi></munderover><msub><mi>b</mi><mi>i</mi></msub></mrow><mrow><mn>3</mn><mi>n</mi></mrow></mfrac><mo>)</mo></mrow></math><span class="cap">src/lib/store.ts: masteryPercent. A card is “weak” while b &lt; 3.</span></div>
+      <h3>Quiz construction</h3>
+      <p>Randomness comes from mulberry32, a 32-bit seeded generator, and Fisher–Yates shuffles, so the same seed rebuilds the same quiz. Term questions are only offered when the deck has at least four term cards, and blank questions only when the pool of short answers has at least four entries. Term cards alternate direction by position: even positions ask “which term matches this definition?”, odd positions ask the reverse. Question-and-answer and section cards always show their question.</p>
+      <p>Distractors favour options that share words with the correct answer. With <i>W</i>(<i>x</i>) the set of normalized words longer than two letters:</p>
+      <div class="eq"><math display="block"><mrow><mtext>overlap</mtext><mo>(</mo><mi>o</mi><mo>,</mo><mi>c</mi><mo>)</mo><mo>=</mo><mo>|</mo><mi>W</mi><mo>(</mo><mi>o</mi><mo>)</mo><mo>∩</mo><mi>W</mi><mo>(</mo><mi>c</mi><mo>)</mo><mo>|</mo></mrow></math><span class="cap">src/lib/questions.ts: the six highest-overlap options (overlap &gt; 0) are shuffled first, then zero-overlap options; the first three are used.</span></div>
+      <h3>Typed-answer checking</h3>
+      <p>Both strings are lowercased, stripped of accents and punctuation, and lose a leading “a”, “an” or “the”. Alternates come from a trailing parenthesis (“X (Y)” accepts X or Y) and from splitting on “/” or “or”. The distance is optimal-string-alignment edit distance: Levenshtein with an adjacent swap counted as one edit.</p>
+      <div class="eq"><math display="block"><mrow><mi>τ</mi><mo>(</mo><mi>ℓ</mi><mo>)</mo><mo>=</mo><mrow><mo>{</mo><mtable columnalign="left"><mtr><mtd><mn>0</mn></mtd><mtd><mi>ℓ</mi><mo>&lt;</mo><mn>6</mn></mtd></mtr><mtr><mtd><mn>1</mn></mtd><mtd><mn>6</mn><mo>≤</mo><mi>ℓ</mi><mo>&lt;</mo><mn>14</mn></mtd></mtr><mtr><mtd><mn>2</mn></mtd><mtd><mi>ℓ</mi><mo>≥</mo><mn>14</mn></mtd></mtr></mtable></mrow><mspace width="2em"/><mtext>correct</mtext><mo>⇔</mo><munder><mo>min</mo><mi>a</mi></munder><mrow><mo>(</mo><mi>d</mi><mo>(</mo><mi>g</mi><mo>,</mo><mi>a</mi><mo>)</mo><mo>−</mo><mi>τ</mi><mo>(</mo><msub><mi>ℓ</mi><mi>a</mi></msub><mo>)</mo><mo>)</mo></mrow><mo>≤</mo><mn>0</mn></mrow></math><span class="cap">src/lib/answer.ts: ℓ is the length of the normalized expected answer a, g is your normalized guess. If the best excess is 1 or 2, the guess is “close” and Blanks gives one free retry.</span></div>
+      <h3>Match timing</h3>
+      <p>The round time is the gap between your first tap and the last match. The deck keeps the smallest time ever recorded; when two devices disagree, sync keeps the faster one.</p>
+    </section>
+
+    <section id="architecture">
+      <h2>How it works</h2>
+      <p class="sub">A single-page React app with hash routes. There is no app server; Firebase is used only for Google sign-in and the synced vault.</p>
+      <div class="flow">
+        <div class="step"><span class="k">Source</span><b>Deck markdown</b><span>Stored per set with title and timestamps.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Derive</span><b>Study material</b><span>Terms, blanks, outline and stats, cached for the 50 most recent set versions.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Study</span><b>Mode views</b><span>Each answer writes the card’s box and counters.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Save</span><b>localStorage, then Sync</b><span>Pushes are batched 0.9 s after the last change.</span></div>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="ico">🧭</div><h4>Routes</h4><p><code>#/home</code>, <code>#/cards</code> and <code>#/set/&lt;id&gt;/&lt;mode&gt;/&lt;card&gt;</code>, so a deep link opens a specific card in a specific mode.</p></div>
+        <div class="card"><div class="ico">🗂️</div><h4>Folders</h4><p>Bundled exam decks in a course folder, and a private research deck in a Research folder. Paper sets from the sibling Research app are left untouched.</p></div>
+        <div class="card"><div class="ico">📐</div><h4>Figures</h4><p>Diagram cards are drawn as inline SVG by the app itself, so they scale and work offline.</p></div>
+        <div class="card"><div class="ico">📴</div><h4>Offline</h4><p>A service worker caches the app shell. Page loads try the network first and fall back to the cache.</p></div>
+      </div>
+      <h3>Storage</h3>
+      <div class="tbl"><table>
+        <thead><tr><th>Key</th><th>Holds</th></tr></thead>
+        <tbody>
+          <tr><td><code>recall.data.v1</code></td><td>Signed-out data. Only the theme is written here.</td></tr>
+          <tr><td><code>recall.data.v1.account.&lt;vault&gt;</code></td><td>The synced library cached on this device: sets, progress, tombstones and theme.</td></tr>
+          <tr><td><code>recall.active-account.v1</code></td><td>Which vault the cache belongs to.</td></tr>
+          <tr><td><code>recall.sync.on</code></td><td>Whether Sync should start on the next visit.</td></tr>
+          <tr><td>Cache <code>quizlet-shell-v1</code></td><td>Service-worker copy of the app shell and assets.</td></tr>
+        </tbody>
+      </table></div>
+      <h3>Sync and merging</h3>
+      <p>After Google sign-in, the account is checked (email present, verified, Google provider) and resolved through a membership record to a shared vault. Sets and progress live in two collections under that vault, one document per set.</p>
+      <div class="tbl"><table>
+        <thead><tr><th>Data</th><th>Merge rule</th></tr></thead>
+        <tbody>
+          <tr><td>Set content</td><td>Newer <code>updatedAt</code> wins. Creation time belongs to the cloud copy and is never rewritten.</td></tr>
+          <tr><td>Deletes</td><td>Soft tombstones, never hard deletes. A local edit made after a delete revives the set.</td></tr>
+          <tr><td>Card progress</td><td>Per card, the most recently touched entry wins.</td></tr>
+          <tr><td>Best match time</td><td>The faster time wins.</td></tr>
+          <tr><td>Timestamps</td><td>Each change gets a stamp one higher than anything already stored, so clocks that drift still order correctly.</td></tr>
+          <tr><td>Size limit</td><td>A set over 600,000 characters of markdown stays local and is not pushed.</td></tr>
+          <tr><td>Failures</td><td>Retries back off from 2 s, doubling to a 30 s ceiling.</td></tr>
+        </tbody>
+      </table></div>
+      <p>On each sync the library is curated: bundled exam decks are restored unless an explicit import replaced them, research-paper and private sets are kept, and any other stray flashcard deck is tombstoned.</p>
+    </section>
+
+    <section id="privacy">
+      <h2>Data and privacy</h2>
+      <div class="grid">
+        <div class="card"><div class="ico">🔒</div><h4>Local processing</h4><p>Markdown parsing, card generation, quiz building and slide conversion all run in your browser.</p></div>
+        <div class="card"><div class="ico">👤</div><h4>Approved accounts only</h4><p>Security rules allow only verified Google sessions that hold an active membership. Everyone else is denied, and the app clears the library.</p></div>
+        <div class="card"><div class="ico">📊</div><h4>No analytics</h4><p>No tracking scripts, no ad tags and no usage reporting.</p></div>
+        <div class="card"><div class="ico">🎙️</div><h4>Speech</h4><p>Read-aloud and dictation use your browser’s built-in speech features. Depending on the browser, recognition may be handled by its own speech service.</p></div>
+      </div>
+      <p>Turning Sync off keeps the current library cached on the device for that vault and stops the listeners. The rules reject unknown fields, mismatched ids, creation-time rewrites, timestamp regressions and hard deletes of set documents.</p>
+    </section>
+
+    <section id="dev">
+      <h2>Development and deploy</h2>
+      <dl class="kv">
+        <dt>Stack</dt><dd>React 18, TypeScript, Vite 6, Firebase (Auth and Firestore), JSZip for slide import, lucide icons.</dd>
+        <dt>Tests</dt><dd>Vitest unit tests for extraction, questions, answers, store, sync, import and layout rules, plus Firestore rules tests run against the emulator.</dd>
+        <dt>Hosting</dt><dd>GitHub Pages under <code>/quizlet/</code>. Every push to <code>main</code> tests, builds and publishes.</dd>
+      </dl>
+      <div class="tbl"><table>
+        <thead><tr><th>Command</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td><code>npm ci</code></td><td>Install exact dependencies</td></tr>
+          <tr><td><code>npm test</code></td><td>Run the unit tests</td></tr>
+          <tr><td><code>npm run test:rules</code></td><td>Run the Firestore rules tests in the emulator (needs Java and the Firebase CLI)</td></tr>
+          <tr><td><code>npm run typecheck</code></td><td>TypeScript check without emitting</td></tr>
+          <tr><td><code>npm run build</code></td><td>Production build into <code>dist/</code></td></tr>
+          <tr><td><code>npm run dev</code></td><td>Local dev server</td></tr>
+        </tbody>
+      </table></div>
+      <div class="flow">
+        <div class="step"><span class="k">CI</span><b>Test</b><span>Unit tests, rules tests, typecheck.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Build</span><b>Vite</b><span>Base path <code>/quizlet/</code>; <code>public/</code> is copied as is, including this page.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Verify</span><b>Artifact check</b><span>Icons, manifest scope and base paths are confirmed.</span></div>
+        <div class="arrow"></div>
+        <div class="step"><span class="k">Ship</span><b>Pages</b><span>Published at <code>/quizlet/</code>.</span></div>
+      </div>
+      <p>This documentation page is a static file at <code>public/documentation/index.html</code>, so it ships at <code>/quizlet/documentation/</code> with every build.</p>
+    </section>
+
+    <section id="faq">
+      <h2>Limits and FAQ</h2>
+      <details class="faq"><summary>Why is my library empty?</summary><p>Decks load only after Sync with an approved account. Signed-out visits and accounts outside the owner vault always see an empty library.</p></details>
+      <details class="faq"><summary>Is this spaced repetition?</summary><p>No. There are no due dates or intervals. The four-level box ladder decides what counts as weak, and weak cards are put first or filtered on demand.</p></details>
+      <details class="faq"><summary>Why did a card lose its progress after an edit?</summary><p>Card ids are hashes of the card’s own term and the start of its definition. Rewording a card makes it a new card; edits elsewhere in the deck leave it alone.</p></details>
+      <details class="faq"><summary>Why does Quiz or Match say the deck is too small?</summary><p>Term questions need at least four term cards, blank questions need at least four short answers, and Match needs at least three term cards.</p></details>
+      <details class="faq"><summary>Are imported slides always right?</summary><p>No. Question wording is generated from slide text with local rules, so check the cards after an import. Very large or unsupported images keep only their captions, and the import notice counts them.</p></details>
+      <details class="faq"><summary>Can I delete a bundled deck?</summary><p>No. Bundled exam decks cannot be removed, only replaced by an import or edited. Other sets can be removed, which also removes them from synced devices.</p></details>
+      <details class="faq"><summary>Does the quiz grade free text?</summary><p>Only Blanks takes typed answers. Quiz is multiple choice, and Flashcards and Match grade by your own marking or by pairing.</p></details>
+    </section>
+  </main>
+</div>
+
+<footer><div class="in">
+  <span>Quizlet · harsh.bet</span>
+  <a href="../">Back to Quizlet</a>
+  <a href="https://github.com/Harsh4873/quizlet">Source on GitHub</a>
+</div></footer>
+
+<script>
+(function(){
+  var nav=document.querySelector('nav.toc details'),secs=[].slice.call(document.querySelectorAll('main section[id]'));
+  secs.forEach(function(s,i){
+    var h=s.querySelector('h2');if(!h)return;
+    if(!h.querySelector('.n')){var n=document.createElement('span');n.className='n';n.textContent=String(i+1).padStart(2,'0');h.prepend(n)}
+    var a=document.createElement('a');a.href='#'+s.id;a.textContent=h.textContent.replace(/^\d+/,'').trim();nav.appendChild(a);
+  });
+  if(matchMedia('(max-width:900px)').matches)nav.open=false;
+  nav.addEventListener('click',function(e){if(e.target.tagName==='A'&&matchMedia('(max-width:900px)').matches)nav.open=false});
+  var links=[].slice.call(nav.querySelectorAll('a'));
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){links.forEach(function(l){l.classList.toggle('on',l.getAttribute('href')==='#'+e.target.id)})}})},{rootMargin:'-20% 0px -70% 0px'});
+    secs.forEach(function(s){io.observe(s)});
+  }
+})();
+</script>
+</body>
+</html>
