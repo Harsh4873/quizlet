@@ -235,7 +235,7 @@ export function Library({
           <div className="paste-form fade-in">
             <input
               className="input"
-              placeholder="Set title (optional — taken from the first heading if empty)"
+              placeholder="Set title (optional, uses the first heading if empty)"
               value={pasteTitle}
               onChange={(e) => setPasteTitle(e.target.value)}
             />

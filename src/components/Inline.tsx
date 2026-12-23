@@ -67,7 +67,7 @@ export function PaperImage({ src, alt }: { src: string; alt: string }) {
       <span className="figure-fallback">
         <ImageOff size={15} aria-hidden />
         <a href={safeSrc} target="_blank" rel="noreferrer noopener">
-          {alt ? `${alt} — open the image` : 'Open the image'}
+          {alt ? `${alt}. Open the image` : 'Open the image'}
         </a>
       </span>
     );

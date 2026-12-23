@@ -279,7 +279,7 @@ export default function App() {
           title = parsed.title;
         }
         if (!markdown.trim()) {
-          errors.push('Nothing to import — the file was empty.');
+          errors.push('Nothing to import. The file was empty.');
           continue;
         }
         markdown = normalizeHtmlInMarkdown(markdown);
