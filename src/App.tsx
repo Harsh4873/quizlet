@@ -370,7 +370,7 @@ export default function App() {
     <div className="app">
       <header className="top">
         <a className="brand" href="#/">
-          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="26" height="26" /> {APP_NAME}
+          <img src={`${import.meta.env.BASE_URL}favicon.png`} alt="" width="26" height="26" /> {APP_NAME}
         </a>
         <div className="top-actions">
           {syncStatus.state !== 'off' && (
