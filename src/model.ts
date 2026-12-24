@@ -72,7 +72,7 @@ export interface ParsedDoc {
 }
 
 /** Where a term card was harvested from. */
-export type TermSource = 'bold' | 'colon' | 'table' | 'qa' | 'section';
+export type TermSource = 'card' | 'bold' | 'colon' | 'table' | 'qa' | 'section';
 
 export interface TermCard {
   id: string;
@@ -88,34 +88,9 @@ export interface TermCard {
   images?: Array<{ src: string; alt: string }>;
 }
 
-export interface ClozeCard {
-  id: string;
-  /** Sentence with the answer replaced by `____`. */
-  prompt: string;
-  answer: string;
-  section: string;
-}
-
-export interface OutlineNode {
-  id: string;
-  title: string;
-  depth: number;
-}
-
-export interface DocStats {
-  words: number;
-  readingMinutes: number;
-  sections: number;
-  terms: number;
-  clozes: number;
-}
-
 export interface StudyMaterial {
   doc: ParsedDoc;
   terms: TermCard[];
-  clozes: ClozeCard[];
-  outline: OutlineNode[];
-  stats: DocStats;
 }
 
 export interface StudySet {
@@ -126,7 +101,7 @@ export interface StudySet {
   updatedAt: number;
 }
 
-/** Mastery ladder: 0 = unseen, 1 = learning, 2 = almost, 3 = mastered. */
+/** 0 = not seen, 1 = missed last time, 2 = right last time, 3 = right more than once in a row. */
 export type Box = 0 | 1 | 2 | 3;
 
 export interface CardProgress {
@@ -166,13 +141,9 @@ export interface SyncStatus {
   wrongAccount?: boolean;
 }
 
-/** Recall studies a set; Review reads a paper. Each has its own tabs. */
-export const STUDY_MODES = ['notes', 'cards', 'quiz', 'blanks', 'match'] as const;
-export const PAPER_MODES = ['notes', 'data', 'claims', 'find', 'skim'] as const;
-export const MODES = ['notes', 'cards', 'quiz', 'blanks', 'match', 'data', 'claims', 'find', 'skim'] as const;
+/** Ways to study a deck. */
+export const MODES = ['cards', 'quiz', 'type', 'match', 'list'] as const;
 export type Mode = (typeof MODES)[number];
-export type StudyMode = (typeof STUDY_MODES)[number];
-export type PaperMode = (typeof PAPER_MODES)[number];
 
 export function emptyCardProgress(): CardProgress {
   return { box: 0, seen: 0, correct: 0, wrong: 0, starred: false, last: 0 };

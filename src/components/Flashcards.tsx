@@ -1,451 +1,398 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, RotateCcw, Search, Shuffle, Star, X } from 'lucide-react';
-import type { SetProgress, StudyMaterial, TermCard } from '../model';
-import { mulberry32, shuffle } from '../lib/questions';
+import { ArrowLeft, ArrowRight, Check, Pause, Star, Volume2, X } from 'lucide-react';
+import type { SetProgress, TermCard } from '../model';
 import { kindOf } from '../lib/card-kinds';
-import { ExamFigure } from './Machine';
+import { useListen } from '../lib/listen';
+import { mulberry32, shuffle } from '../lib/questions';
+import { isKnown } from '../lib/store';
+import { CardMedia } from './Figure';
 import { FlashcardStage } from './FlashcardStage';
 
-type Filter = 'all' | 'weak' | 'starred';
-type PlaceFilter = 'all' | 'gym' | 'desk';
+type Only = 'all' | 'learning' | 'starred';
 
 interface FlashcardsProps {
-  material: StudyMaterial;
+  deckId: string;
+  terms: TermCard[];
   progress: SetProgress;
   onAnswer: (cardId: string, correct: boolean) => void;
   onToggleStar: (cardId: string) => void;
   startIndex?: number;
 }
 
-function textSizeClass(text: string): string {
-  if (text.length > 240) return 'face-text-xlong';
-  if (text.length > 120) return 'face-text-long';
+interface Part {
+  label: string;
+  has: (card: TermCard) => boolean;
+}
+
+/** Ways to study part of a deck: the course decks' own split, or the deck's headings. */
+export function deckParts(terms: TermCard[]): Part[] {
+  const quick = terms.filter((card) => kindOf(card)?.place === 'gym').length;
+  const worked = terms.filter((card) => kindOf(card)?.place === 'desk').length;
+  if (quick > 0 && worked > 0) {
+    return [
+      { label: 'Gym', has: (card) => kindOf(card)?.place === 'gym' },
+      { label: 'Examples', has: (card) => kindOf(card)?.place === 'desk' },
+    ];
+  }
+  const sections = [...new Set(terms.map((card) => card.section))].filter(Boolean);
+  if (sections.length < 2 || sections.length > 12) return [];
+  return sections.map((section) => ({ label: section, has: (card) => card.section === section }));
+}
+
+function textSize(text: string): string {
+  if (text.length > 240) return 'face-small';
+  if (text.length > 100) return 'face-medium';
   return '';
 }
 
-function shortcutTargetIsControl(target: EventTarget | null): boolean {
+/** Keys pressed in a field, link or menu belong to it. A focused button only needs Space and Enter. */
+function keyIsTaken(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  // The sync popover is a dialog. Keys there must not flip or advance the card.
-  if (target.closest('[role="dialog"]')) return true;
-  const tag = target.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'A') return true;
-  return tag === 'BUTTON' && !target.classList.contains('flashcard');
+  if (target.isContentEditable || target.closest('[role="dialog"], details, .more-items')) return true;
+  if (/^(?:INPUT|TEXTAREA|SELECT|A)$/.test(target.tagName)) return true;
+  return target.tagName === 'BUTTON' && !target.classList.contains('flashcard') && (key === ' ' || key === 'Enter');
 }
 
-function emptyDeckCopy(filter: Filter, place: PlaceFilter): string {
-  if (filter === 'weak') {
-    if (place === 'gym') return 'No weak gym cards. Everything in the gym is mastered.';
-    if (place === 'desk') return 'No weak example cards. Everything at the desk is mastered.';
-    return 'Nothing left to review here. Every card is mastered.';
+const VIEW_KEY = 'flashcards.view.v1';
+
+function savedView(): { backFirst: boolean; shuffled: boolean } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}') as Record<string, unknown>;
+    return { backFirst: raw.backFirst === true, shuffled: raw.shuffled === true };
+  } catch {
+    return { backFirst: false, shuffled: false };
   }
-  if (filter === 'starred') {
-    if (place === 'gym') return 'No starred gym cards yet. Star cards while you study.';
-    if (place === 'desk') return 'No starred example cards yet. Star cards while you study.';
-    return 'No starred cards here yet. Star cards while you study.';
-  }
-  if (place === 'gym') return 'No gym cards in this set.';
-  if (place === 'desk') return 'No example cards in this set.';
-  return 'No cards in this set.';
 }
 
-/** Keep the gym/examples choice when that place still has cards. */
-export function emptyDeckKeepsPlace(filter: Filter, placeHasCards: boolean): boolean {
-  return filter !== 'all' && placeHasCards;
-}
+/** Where each deck was left, until the page closes. */
+const places = new Map<string, number>();
 
-export function Flashcards({ material, progress, onAnswer, onToggleStar, startIndex = 0 }: FlashcardsProps) {
-  const [filter, setFilter] = useState<Filter>('all');
-  const [place, setPlace] = useState<PlaceFilter>('all');
-  const [termFirst, setTermFirst] = useState(true);
-  const [seed, setSeed] = useState(0);
-  const [roundKey, setRoundKey] = useState(0);
-  const [index, setIndex] = useState(startIndex);
+export function Flashcards({ deckId, terms, progress, onAnswer, onToggleStar, startIndex }: FlashcardsProps) {
+  const [only, setOnly] = useState<Only>('all');
+  const [part, setPart] = useState('');
+  const [view, setView] = useState(savedView);
+  const [seed, setSeed] = useState(() => (Date.now() % 2147483647) || 1);
+  const [round, setRound] = useState<TermCard[] | null>(null);
+  const [index, setIndex] = useState(() => (view.shuffled ? 0 : places.get(deckId) ?? 0));
   const [flipped, setFlipped] = useState(false);
-  const [tally, setTally] = useState({ got: 0, missed: 0 });
+  const [results, setResults] = useState<Map<string, boolean>>(new Map());
   const [done, setDone] = useState(false);
-  const [listQuery, setListQuery] = useState('');
   const [offset, setOffset] = useState(0);
-  const drag = useRef({ x: 0, y: 0, pointing: false });
-  // Once the learner changes the deck, the start card from the URL no longer applies.
-  const startConsumed = useRef(false);
+  const drag = useRef({ x: 0, y: 0, active: false });
 
-  // The deck is frozen for the round: progress changes mid-round must not reorder it.
-  const deck: TermCard[] = useMemo(() => {
-    const source = material.terms.filter((card) => {
-      if (place !== 'all' && kindOf(card)?.place !== place) return false;
-      if (filter === 'weak') return (progress.cards[card.id]?.box ?? 0) < 3;
-      if (filter === 'starred') return progress.cards[card.id]?.starred === true;
-      return true;
-    });
-    return seed === 0 ? source : shuffle(source, mulberry32(seed));
+  const parts = useMemo(() => deckParts(terms), [terms]);
+  const inPart = useMemo(() => {
+    const chosen = parts.find((item) => item.label === part);
+    return chosen ? terms.filter(chosen.has) : terms;
+  }, [terms, parts, part]);
+
+  // The round keeps its cards while it is studied: marking one must not reshuffle or drop the rest.
+  const deck = useMemo(() => {
+    if (round) return round;
+    const picked = inPart.filter((card) =>
+      only === 'learning' ? !isKnown(progress, card.id) : only === 'starred' ? progress.cards[card.id]?.starred === true : true);
+    return view.shuffled ? shuffle(picked, mulberry32(seed)) : picked;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [material, filter, place, seed, roundKey]);
+  }, [inPart, only, view.shuffled, seed, round]);
+
+  const card: TermCard | undefined = deck[index];
+
+  const listen = useListen({
+    length: deck.length,
+    sides: (at) => (view.backFirst ? [deck[at].definition, deck[at].term] : [deck[at].term, deck[at].definition]),
+    show: (at, back) => {
+      setIndex(at);
+      setFlipped(back);
+    },
+  });
+
+  const begin = (cards: TermCard[] | null = null) => {
+    listen.stop();
+    setRound(cards);
+    setSeed((Date.now() % 2147483647) || 1);
+    setIndex(0);
+    setFlipped(false);
+    setResults(new Map());
+    setDone(false);
+  };
 
   useEffect(() => {
-    if (place === 'all') return;
-    if (material.terms.some((card) => kindOf(card)?.place === place)) return;
-    setPlace('all');
-  }, [material, place]);
+    try {
+      localStorage.setItem(VIEW_KEY, JSON.stringify(view));
+    } catch {
+      /* The choice lasts until the page closes. */
+    }
+  }, [view]);
 
   useEffect(() => {
-    if (deck.length === 0 || index < deck.length) return;
+    if (round || only !== 'all' || part || view.shuffled) places.delete(deckId);
+    else places.set(deckId, done ? 0 : index);
+  }, [deckId, round, only, part, view.shuffled, done, index]);
+
+  // A card picked from the list, or carried in the link.
+  useEffect(() => {
+    if (startIndex === undefined) return;
+    const wanted = terms[startIndex];
+    setRound(null);
+    setOnly('all');
+    setPart('');
+    setDone(false);
+    setFlipped(false);
+    if (view.shuffled && wanted) setRound([wanted, ...shuffle(terms.filter((item) => item !== wanted), mulberry32(seed))]);
+    setIndex(view.shuffled ? 0 : Math.min(Math.max(0, startIndex), Math.max(0, terms.length - 1)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startIndex, terms]);
+
+  useEffect(() => {
+    if (index < deck.length || deck.length === 0) return;
     setIndex(deck.length - 1);
     setFlipped(false);
   }, [deck.length, index]);
 
-  const restart = (nextFilter?: Filter) => {
-    if (nextFilter) setFilter(nextFilter);
-    startConsumed.current = true;
-    setRoundKey((k) => k + 1);
-    setIndex(0);
+  const move = (to: number) => {
+    listen.stop();
     setFlipped(false);
-    setTally({ got: 0, missed: 0 });
-    setDone(false);
-  };
-
-  const choosePlace = (next: PlaceFilter) => {
-    startConsumed.current = true;
-    setPlace(next);
-    setRoundKey((k) => k + 1);
-    setIndex(0);
-    setFlipped(false);
-    setTally({ got: 0, missed: 0 });
-    setDone(false);
-  };
-
-  const studyEverything = () => {
-    startConsumed.current = true;
-    setFilter('all');
-    setPlace('all');
-    setRoundKey((k) => k + 1);
-    setIndex(0);
-    setFlipped(false);
-    setTally({ got: 0, missed: 0 });
-    setDone(false);
-  };
-
-  useEffect(() => {
-    startConsumed.current = false;
-  }, [startIndex]);
-
-  useEffect(() => {
-    if (seed !== 0 || startConsumed.current) return;
-    const next = Math.min(Math.max(0, startIndex), Math.max(0, deck.length - 1));
-    setIndex(next);
-    setFlipped(false);
-    setDone(false);
-  }, [startIndex, deck.length, seed]);
-
-  const card = deck[index];
-
-  const advance = () => {
-    setFlipped(false);
-    if (index + 1 >= deck.length) setDone(true);
-    else setIndex(index + 1);
+    if (to >= deck.length) setDone(true);
+    else setIndex(Math.max(0, to));
   };
 
   const grade = (correct: boolean) => {
     if (!card) return;
     onAnswer(card.id, correct);
-    setTally((t) => ({ got: t.got + (correct ? 1 : 0), missed: t.missed + (correct ? 0 : 1) }));
-    advance();
+    setResults((all) => new Map(all).set(card.id, correct));
+    move(index + 1);
   };
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (shortcutTargetIsControl(e.target)) return;
-      if (done || !card) return;
-      if (e.key === ' ' || e.key === 'Enter') {
-        e.preventDefault();
-        setFlipped((f) => !f);
-      } else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !e.altKey && !e.metaKey && !e.ctrlKey) {
-        e.preventDefault();
-        if (e.key === 'ArrowRight') advance();
-        else if (index > 0) {
-          setFlipped(false);
-          setIndex(index - 1);
-        }
-      } else if (e.key === '1' && flipped) {
-        grade(false);
-      } else if (e.key === '2' && flipped) {
-        grade(true);
-      }
+    const onKey = (event: KeyboardEvent) => {
+      if (keyIsTaken(event.target, event.key) || done || !card || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        setFlipped((value) => !value);
+      } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        event.preventDefault();
+        move(index + (event.key === 'ArrowRight' ? 1 : -1));
+      } else if (event.key === '1') grade(false);
+      else if (event.key === '2') grade(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  if (material.terms.length === 0) {
-    return <EmptyModeNote text="No term cards were found in this set. Add lines like “**Term**: definition” to your notes." />;
-  }
+  const learning = inPart.filter((item) => !isKnown(progress, item.id)).length;
+  const starredCount = inPart.filter((item) => progress.cards[item.id]?.starred).length;
+
+  const options = (
+    <details className="options">
+      <summary>Options</summary>
+      <div className="options-body">
+        <Choice
+          label="Cards"
+          value={only}
+          options={[['all', `All (${inPart.length})`], ['learning', `Still learning (${learning})`], ['starred', `Starred (${starredCount})`]]}
+          onChange={(value) => {
+            setOnly(value as Only);
+            begin();
+          }}
+        />
+        {parts.length > 0 && (
+          <Choice
+            label="Part of the deck"
+            value={part}
+            options={[['', 'All'], ...parts.map(({ label, has }): [string, string] => [label, `${label} (${terms.filter(has).length})`])]}
+            onChange={(value) => {
+              setPart(value);
+              begin();
+            }}
+          />
+        )}
+        <Choice
+          label="Show first"
+          value={view.backFirst ? 'back' : 'front'}
+          options={[['front', 'Front'], ['back', 'Back']]}
+          onChange={(value) => {
+            setView((all) => ({ ...all, backFirst: value === 'back' }));
+            setFlipped(false);
+          }}
+        />
+        <Choice
+          label="Order"
+          value={view.shuffled ? 'shuffled' : 'written'}
+          options={[['written', 'As written'], ['shuffled', 'Shuffled']]}
+          onChange={(value) => {
+            setView((all) => ({ ...all, shuffled: value === 'shuffled' }));
+            begin();
+          }}
+        />
+      </div>
+    </details>
+  );
 
   if (deck.length === 0) {
-    const placeHasCards = place === 'all'
-      || material.terms.some((term) => kindOf(term)?.place === place);
-    const keepPlace = emptyDeckKeepsPlace(filter, placeHasCards);
     return (
-      <div className="flashcards fade-in">
-        <div className="mode-empty">
-          <p>{emptyDeckCopy(filter, place)}</p>
-          <button type="button" className="btn" onClick={keepPlace ? () => restart('all') : studyEverything}>
-            {keepPlace ? 'Study all of these' : 'Study the whole set'}
-          </button>
+      <div className="flashcards">
+        <div className="stage-bar">{options}</div>
+        <div className="empty">
+          <p>{only === 'learning' ? 'You know every card here.' : 'No starred cards here yet. Use the star on a card to save it for later.'}</p>
+          <button type="button" className="btn btn-primary" onClick={() => { setOnly('all'); begin(); }}>Study all the cards</button>
         </div>
       </div>
     );
   }
 
   if (done) {
-    const total = tally.got + tally.missed;
+    const missed = deck.filter((item) => results.get(item.id) === false);
+    const right = [...results.values()].filter(Boolean).length;
     return (
-      <div className="round-summary fade-in">
-        <h2>Round complete</h2>
-        <p className="round-score">
-          {tally.got} of {total} right{total > 0 && tally.missed === 0 ? '. Perfect.' : ''}
-        </p>
-        <div className="round-actions">
-          <button type="button" className="btn btn-primary" onClick={() => restart()}>
-            <RotateCcw size={16} aria-hidden /> Study again
-          </button>
-          <button type="button" className="btn" onClick={() => restart('weak')}>
-            Review weak cards
-          </button>
+      <div className="summary">
+        <h2>{results.size === 0 ? 'End of the deck' : `You knew ${right} of ${results.size}`}</h2>
+        <div className="row">
+          {missed.length > 0 && (
+            <button type="button" className="btn btn-primary" onClick={() => begin(missed)}>
+              Study the {missed.length} you missed
+            </button>
+          )}
+          <button type="button" className={`btn ${missed.length === 0 ? 'btn-primary' : ''}`} onClick={() => begin()}>Start again</button>
         </div>
+        {missed.length > 0 && <MissedList cards={missed} />}
       </div>
     );
   }
 
   const starred = card ? progress.cards[card.id]?.starred === true : false;
-  const info = card ? kindOf(card) : undefined;
-  const questionCard = card?.source === 'section';
-  const promptLabel = info ? `${info.label} · ${info.place}` : questionCard ? 'Question' : 'Term';
-  const answerLabel = info || questionCard ? 'Answer' : 'Definition';
-  const frontLabel = termFirst ? promptLabel : answerLabel;
-  const backLabel = termFirst ? answerLabel : promptLabel;
-  const frontText = card ? (termFirst ? card.term : card.definition) : '';
-  const backText = card ? (termFirst ? card.definition : card.term) : '';
-  const illustrated = Boolean(card?.figure || card?.images?.length);
-  const proofParts = card?.answerParts?.map(({ label, text }, i) => (
-    <span key={i} className="face-proof-part"><strong>{label}</strong> {text}</span>
-  ));
-  const deckIds = new Set(deck.map((item) => item.id));
-  const gymCount = material.terms.filter((card) => kindOf(card)?.place === 'gym').length;
-  const exampleCount = material.terms.filter((card) => kindOf(card)?.place === 'desk').length;
-  const placeCount = material.terms.filter((card) => place === 'all' || kindOf(card)?.place === place).length;
+  const kind = card ? kindOf(card) : undefined;
 
   return (
-    <div className="flashcards fade-in">
-      <div className="mode-toolbar">
-        <div className="toolbar-group" role="group" aria-label="Card filter">
-          {(['all', 'weak', 'starred'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              className={`chip ${filter === f ? 'chip-active' : ''}`}
-              aria-pressed={filter === f}
-              onClick={() => restart(f)}
-            >
-              {f === 'all' ? `All (${placeCount})` : f === 'weak' ? 'Weak' : 'Starred'}
-            </button>
-          ))}
-        </div>
-        {gymCount > 0 && exampleCount > 0 && (
-          <div className="toolbar-group" role="group" aria-label="Gym or examples">
-            {(['all', 'gym', 'desk'] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                className={`chip ${place === p ? 'chip-active' : ''}`}
-                aria-pressed={place === p}
-                onClick={() => choosePlace(p)}
-              >
-                {p === 'all' ? 'All places' : p === 'gym' ? `Gym (${gymCount})` : `Examples (${exampleCount})`}
+    <div className="flashcards">
+      <FlashcardStage
+        position={index + 1}
+        total={deck.length}
+        tools={
+          <>
+            {options}
+            {listen.supported && (
+              <button type="button" className="btn btn-plain" aria-pressed={listen.playing} onClick={() => (listen.playing ? listen.stop() : void listen.start(index))}>
+                {listen.playing ? <Pause size={16} aria-hidden /> : <Volume2 size={16} aria-hidden />} {listen.playing ? 'Stop' : 'Listen'}
               </button>
-            ))}
-          </div>
-        )}
-        <div className="toolbar-group">
-          <button type="button" className="chip" onClick={() => { setTermFirst((v) => !v); setFlipped(false); }}>
-            Front: {termFirst ? 'prompt' : 'answer'}
-          </button>
+            )}
+          </>
+        }
+      >
+        {card && (
+          <div className="card-area">
           <button
             type="button"
-            className="chip"
-            onClick={() => {
-              setSeed((Date.now() % 2147483647) || 1);
-              restart();
+            className={`flashcard ${flipped ? 'is-flipped' : ''} ${card.figure || card.images?.length ? 'has-figure' : ''} ${offset !== 0 ? 'is-dragging' : ''}`}
+            style={{ transform: offset === 0 ? undefined : `translateX(${offset}px) rotate(${offset / 24}deg)` }}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              drag.current = { x: event.clientX, y: event.clientY, active: true };
+              try {
+                event.currentTarget.setPointerCapture(event.pointerId);
+              } catch {
+                /* Letting go over the card still ends the swipe. */
+              }
+            }}
+            onPointerMove={(event) => {
+              if (!drag.current.active) return;
+              const dx = event.clientX - drag.current.x;
+              if (Math.abs(dx) >= 8 && Math.abs(dx) >= Math.abs(event.clientY - drag.current.y)) setOffset(dx);
+            }}
+            onPointerUp={(event) => {
+              if (!drag.current.active) return;
+              const dx = event.clientX - drag.current.x;
+              const dy = event.clientY - drag.current.y;
+              drag.current.active = false;
+              setOffset(0);
+              if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy)) grade(dx > 0);
+              else if (Math.hypot(dx, dy) < 8) {
+                listen.stop();
+                setFlipped((value) => !value);
+              }
+            }}
+            onPointerCancel={() => {
+              drag.current.active = false;
+              setOffset(0);
             }}
           >
-            <Shuffle size={14} aria-hidden /> Shuffle
+            {offset > 28 ? <span className="swipe swipe-yes">Got it</span> : null}
+            {offset < -28 ? <span className="swipe swipe-no">Still learning</span> : null}
+            <span className="flashcard-inner">
+              <Face card={card} side={view.backFirst ? 'back' : 'front'} label={view.backFirst ? '' : kind?.label ?? ''} hidden={flipped} hint={index === 0 && results.size === 0} />
+              <Face card={card} side={view.backFirst ? 'front' : 'back'} label={view.backFirst ? kind?.label ?? '' : ''} hidden={!flipped} reverse />
+            </span>
           </button>
-        </div>
-      </div>
-
-      <div className="progress-track" aria-hidden>
-        <div className="progress-fill" style={{ width: `${(index / deck.length) * 100}%` }} />
-      </div>
-      <FlashcardStage position={index + 1} total={deck.length}>
-
-      {card && (
-        <button
-          type="button"
-          className={`flashcard ${flipped ? 'is-flipped' : ''} ${card.figure || card.images?.length ? 'has-figure' : ''} ${offset !== 0 ? 'is-dragging' : ''}`}
-          style={{ transform: offset === 0 ? undefined : `translateX(${offset}px) rotate(${offset / 18}deg)` }}
-          onPointerDown={(event) => {
-            if (event.button !== 0) return;
-            drag.current = { x: event.clientX, y: event.clientY, pointing: true };
-            try {
-              event.currentTarget.setPointerCapture(event.pointerId);
-            } catch {
-              /* Pointer up on the card still ends the gesture. */
-            }
-          }}
-          onPointerMove={(event) => {
-            if (!drag.current.pointing) return;
-            const dx = event.clientX - drag.current.x;
-            const dy = event.clientY - drag.current.y;
-            if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy)) return;
-            setOffset(dx);
-          }}
-          onPointerUp={(event) => {
-            if (!drag.current.pointing) return;
-            const dx = event.clientX - drag.current.x;
-            const dy = event.clientY - drag.current.y;
-            drag.current.pointing = false;
-            if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy)) {
-              setOffset(0);
-              grade(dx > 0);
-              return;
-            }
-            setOffset(0);
-            if (Math.hypot(dx, dy) < 8) setFlipped((value) => !value);
-          }}
-          onPointerCancel={() => {
-            drag.current.pointing = false;
-            setOffset(0);
-          }}
-          onLostPointerCapture={() => {
-            if (!drag.current.pointing) return;
-            drag.current.pointing = false;
-            setOffset(0);
-          }}
-        >
-          {offset > 28 ? <span className="swipe-stamp swipe-yes">Got it</span> : null}
-          {offset < -28 ? <span className="swipe-stamp swipe-no">Still learning</span> : null}
-          <span className="flashcard-inner">
-            <span className="flashcard-face flashcard-front" aria-hidden={flipped || undefined}>
-              <span className="face-label">{frontLabel}</span>
-              <span className={`face-text ${!termFirst && illustrated ? 'face-text-with-figure' : textSizeClass(frontText)}`}>{!termFirst && proofParts ? proofParts : frontText}</span>
-              {!termFirst && card.figure ? <ExamFigure id={card.figure} /> : null}
-              {!termFirst && card.images?.map((img, i) => (
-                <img className="card-import-image" src={img.src} alt={img.alt} key={i} loading="lazy" />
-              ))}
-              <span className="face-hint">Tap to flip</span>
-            </span>
-            <span className="flashcard-face flashcard-back" aria-hidden={!flipped || undefined}>
-              <span className="face-label">{backLabel}</span>
-              <span className={`face-text ${termFirst && illustrated ? 'face-text-with-figure' : textSizeClass(backText)}`}>{termFirst && proofParts ? proofParts : backText}</span>
-              {termFirst && card.images?.map((img, i) => (
-                <img className="card-import-image" src={img.src} alt={img.alt} key={i} loading="lazy" />
-              ))}
-              {termFirst && card.figure ? <ExamFigure id={card.figure} /> : null}
-              <span className="face-section">
-                {info ? `${info.heading} · ${info.place === 'gym' ? 'gym' : 'desk'}` : card.section}
-              </span>
-            </span>
-          </span>
-        </button>
-      )}
-
-      <div className="card-controls">
-        <button
-          type="button"
-          className="icon-btn"
-          disabled={index === 0}
-          onClick={() => {
-            setFlipped(false);
-            setIndex(index - 1);
-          }}
-          aria-label="Previous card"
-        >
-          <ArrowLeft size={18} aria-hidden />
-        </button>
-
-        {flipped ? (
-          <div className="grade-row">
-            <button type="button" className="btn btn-danger" onClick={() => grade(false)}>
-              <X size={16} aria-hidden /> Still learning
-            </button>
-            <button type="button" className="btn btn-success" onClick={() => grade(true)}>
-              <Check size={16} aria-hidden /> Got it
-            </button>
-          </div>
-        ) : (
           <button
             type="button"
-            className={`icon-btn ${starred ? 'icon-btn-active' : ''}`}
+            className={`icon-btn star ${starred ? 'is-on' : ''}`}
             onClick={() => card && onToggleStar(card.id)}
-            aria-label={starred ? 'Unstar card' : 'Star card'}
+            aria-label={starred ? 'Remove star' : 'Star this card'}
+            aria-pressed={starred}
+            title={starred ? 'Remove star' : 'Star this card'}
           >
             <Star size={18} aria-hidden fill={starred ? 'currentColor' : 'none'} />
           </button>
+          </div>
         )}
 
-        <button type="button" className="icon-btn" onClick={advance} aria-label="Next card">
-          <ArrowRight size={18} aria-hidden />
-        </button>
-      </div>
-
+        <div className="card-controls">
+          <button type="button" className="icon-btn" disabled={index === 0} onClick={() => move(index - 1)} aria-label="Previous card" title="Previous card">
+            <ArrowLeft size={18} aria-hidden />
+          </button>
+          <button type="button" className="btn grade grade-no" onClick={() => grade(false)}>
+            <X size={16} aria-hidden /> Still learning
+          </button>
+          <button type="button" className="btn grade grade-yes" onClick={() => grade(true)}>
+            <Check size={16} aria-hidden /> Got it
+          </button>
+          <button type="button" className="icon-btn" onClick={() => move(index + 1)} aria-label="Next card" title="Next card">
+            <ArrowRight size={18} aria-hidden />
+          </button>
+        </div>
       </FlashcardStage>
 
-      <label className="card-search">
-        <Search size={16} aria-hidden />
-        <input
-          className="input"
-          value={listQuery}
-          onChange={(event) => setListQuery(event.target.value)}
-          placeholder="Find a card"
-          aria-label="Find a card"
-          spellCheck={false}
-        />
-      </label>
-      <ul className="card-index card-index-study">
-        {material.terms
-          .filter((term) => {
-            if (!deckIds.has(term.id)) return false;
-            const needle = listQuery.trim().toLowerCase();
-            if (!needle) return true;
-            return `${term.term} ${term.definition}`.toLowerCase().includes(needle);
-          })
-          .map((term) => (
-            <li key={term.id}>
-              <button
-                type="button"
-                className={`card-index-item ${term.id === card?.id ? 'card-index-item-active' : ''}`}
-                onClick={() => {
-                  const at = deck.findIndex((item) => item.id === term.id);
-                  if (at < 0) return;
-                  setDone(false);
-                  setFlipped(false);
-                  setIndex(at);
-                }}
-              >
-                <span className="card-index-term">{term.term}</span>
-              </button>
-            </li>
-          ))}
-      </ul>
-
-      <p className="kbd-hint">Swipe right if you know it. Swipe left if you do not. Tap to flip.</p>
+      <p className="hint keys">Space turns the card. 1 is still learning, 2 is got it, and the arrow keys move without marking.</p>
+      <p className="hint swipes">Tap to turn the card. Swipe right if you know it, left if you don’t.</p>
     </div>
   );
 }
 
-export function EmptyModeNote({ text }: { text: string }) {
+function Face({ card, side, label, hidden, reverse = false, hint = false }: { card: TermCard; side: 'front' | 'back'; label: string; hidden: boolean; reverse?: boolean; hint?: boolean }) {
+  const text = side === 'front' ? card.term : card.definition;
+  const parts = side === 'back' ? card.answerParts : undefined;
+  const illustrated = side === 'back' && Boolean(card.figure || card.images?.length);
   return (
-    <div className="mode-empty">
-      <p>{text}</p>
-    </div>
+    <span className={`face ${reverse ? 'face-back' : ''} ${illustrated ? 'face-with-figure' : ''}`} aria-hidden={hidden || undefined}>
+      {label && <span className="face-kind">{label}</span>}
+      <span className={`face-text ${illustrated ? '' : textSize(text)}`}>
+        {parts ? parts.map((item, index) => <span key={index} className="face-part"><strong>{item.label}</strong> {item.text}</span>) : text}
+      </span>
+      {side === 'back' && <CardMedia card={card} />}
+      {hint && <span className="face-hint">Tap to see the other side</span>}
+    </span>
+  );
+}
+
+function Choice({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
+  return (
+    <fieldset>
+      <legend>{label}</legend>
+      {options.map(([key, text]) => (
+        <button key={key} type="button" className="chip" aria-pressed={value === key} onClick={() => onChange(key)}>{text}</button>
+      ))}
+    </fieldset>
+  );
+}
+
+export function MissedList({ cards }: { cards: TermCard[] }) {
+  return (
+    <dl className="missed">
+      {cards.map((card) => (
+        <div key={card.id}>
+          <dt>{card.term}</dt>
+          <dd>{card.definition}<CardMedia card={card} /></dd>
+        </div>
+      ))}
+    </dl>
   );
 }

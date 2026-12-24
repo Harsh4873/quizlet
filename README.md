@@ -1,35 +1,51 @@
-# Quizlet
+# Flashcards
 
-Quizlet is the owner's exam flashcard app, published at `https://harsh.bet/quizlet/` from `Harsh4873/quizlet`. It is the flashcard half split out of Research (Recall). Paper reading stays in `Harsh4873/research`.
+Make flashcards from a list, slides or notes, and study them with cards, a quiz, typing or matching.
+
+https://harsh.bet/quizlet/
 
 ## What it does
 
-- Cards show up only after Sync on the owner vault. A signed-out visit and any Google account outside that vault see an empty library.
-- The vault has two folders: **CSCE 627** (Exam 1, Exam 2, Exam 3, and Final exam) and **Research** (Basil CS/stats).
-- Study modes: **Notes**, **Flashcards**, **Quiz**, **Blanks**, and **Match**.
-- Exam 1 is cumulative. Exam 2 covers computability proofs, and Exam 3 covers complexity problems. Final exam is sheet questions 1-22, one card per lettered part. Cards still sit under `## Terms`, `## Rules`, `## Theorems`, and `## Examples`, and each card is labeled.
-- Flashcards study the whole deck, or only **Gym** (Terms, Rules, Theorems) or **Examples** (desk work with paper), taken from the deck's `##` headings.
-- Upload or drop `.pptx`, markdown, or a set export (`.json`) in Library. PPTX conversion runs in the browser and makes topic-grouped cards from split concepts, speaker notes, table rows, and captioned figures. Clear glossary definitions also make reverse and fill-in practice. Imports replace the selected exam deck on this device and in the synced owner vault, or upsert the private Basil set when owner-vault Sync is active.
-- Optional Sync uses the shared private owner vault (`recall_users/{vaultId}/sets`). On sync it restores the bundled exam decks and preserves explicit imports, leaves `paper-*` and `owner-*` sets alone, and tombstones other stray flashcard decks. Unapproved Google accounts cannot sync.
+- Reads pasted lists, spreadsheet cells, question and answer lines, and Markdown notes.
+- Reads PowerPoint, Word, CSV and text files in the browser. Nothing is uploaded.
+- Studies a deck as cards, a multiple-choice quiz, typed answers or a matching game, and offers only the ones that suit its cards.
+- Keeps track of which cards you know, and can go over just the rest.
+- Shares a whole deck inside a link, with no server involved.
+- Keeps everything in the browser, with a backup file. Sync is only set up for the site owner.
 
-## Privacy boundary
+## Run it
 
-By default generation and storage run in the browser. Turning on **Sync** signs in with a verified, provisioned Google account and resolves it to the shared owner vault. There are no analytics.
-
-PPTX images are embedded in the imported markdown so cards and notes work offline. Large or unsupported images keep their captions and are counted in the import notice. A presentation can be up to 40 MB; the importer reads up to 400 slides. Check the generated cards after import because question wording is generated from slide text with local rules.
-
-## Local development
-
-```bash
-npm install
-npm test
-npm run typecheck
-npm run test:rules   # Firestore rules against the emulator (needs Java + firebase-tools)
-npm run build
+```sh
+npm ci
 npm run dev
 ```
 
-## Deployment
+Checks before publishing:
 
-1. Push to `main`; GitHub Actions tests, builds, and publishes `/quizlet/` to GitHub Pages. There is no app backend to deploy.
-2. When `firestore.rules` changes, deploy it once to the shared Firebase project from an app that owns the shared ruleset. Keep the file byte-identical across sibling private apps.
+```sh
+npm test
+npm run test:rules   # needs the Firestore emulator
+npm run typecheck
+npm run build
+```
+
+## How it works
+
+| Part | Where |
+| --- | --- |
+| Reading pasted text, and the saved form of a deck | `src/lib/deck-text.ts` |
+| Reading files | `src/lib/import-file.ts`, `pptx-import.ts` |
+| Quiz, typing and matching rules | `src/lib/questions.ts`, `answer.ts` |
+| Links that hold a deck | `src/lib/share.ts` |
+| Saved decks, progress and backups | `src/lib/store.ts` |
+| The owner's synced library | `src/lib/quizlet-library.ts`, `cloud.ts` |
+
+A deck is saved as a Markdown list. A card's id comes from its front, so fixing an answer keeps its progress.
+
+Paper reader runs on the same site and keeps its papers under `recall.data.v1`. This app only reads the theme from there and saves its own decks under `flashcards.data.v1`.
+
+`firestore.rules` is shared by several apps in the same Firebase project. Deploying it replaces the rules for all of them, so keep it identical across those repositories.
+
+## Deploy
+
+A push to `main` runs the checks and publishes to GitHub Pages. It does not deploy the Firestore rules.

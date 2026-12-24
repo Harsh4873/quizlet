@@ -1,19 +1,7 @@
-import type {
-  Block,
-  ClozeCard,
-  DocStats,
-  Inline,
-  OutlineNode,
-  ParsedDoc,
-  StudyMaterial,
-  TermCard,
-  TermSource,
-} from '../model';
+import type { Block, Inline, ParsedDoc, StudyMaterial, TermCard, TermSource } from '../model';
+import { isCardDeck, readDeckCards } from './deck-text';
 import { parseMarkdown, plainText } from './markdown';
 
-export const BLANK = '____';
-
-const MAX_CLOZES = 60;
 const MAX_TERMS = 2_000;
 const MAX_SECTION_CARDS = 24;
 const SEPARATOR_RE = /^\s*(?:[:：]|[—–―]|::|[-=]{1,2})\s*/;
@@ -48,16 +36,6 @@ export function isNonQuestionSection(section: string): boolean {
 
 const QUESTION_RE = /^(?:q|question)\s*(?:\d+)?\s*[:.)\-–—]\s*(.+)$/i;
 const ANSWER_RE = /^(?:a|answer)\s*(?:\d+)?\s*[:.)\-–—]\s*(.+)$/i;
-const EXPLICIT_CLOZE_RE = /^Cloze:\s*(.*?)\{\{([^{}]{2,60})\}\}(.*)$/i;
-const GENERIC_CLOZE_TARGETS = new Set([
-  'done', 'state', 'status', 'update', 'updated', 'current', 'currently', 'important',
-  'note', 'result', 'results', 'yes', 'no', 'true', 'false', 'running', 'finished',
-  'gene', 'genes', 'slowest', 'estimate', 'estimates', 'estimated', 'fix', 'fixes', 'fixed',
-]);
-
-export function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 /** Stable content id: djb2 hash rendered in base 36. */
 export function hashId(input: string): string {
@@ -142,7 +120,6 @@ function termFromBoldStart(unit: Unit): { term: string; definition: string } | n
 }
 
 function termFromColonLine(unit: Unit): { term: string; definition: string } | null {
-  if (EXPLICIT_CLOZE_RE.test(unit.text)) return null;
   if (unit.inlines[0]?.kind === 'bold') return null; // handled by the bold rule
   if (unit.inlines[0]?.kind === 'link') return null; // usually a linked table of contents entry
   if (!unit.isItem && unit.text.length > 120) return null;
@@ -154,13 +131,6 @@ function termFromColonLine(unit: Unit): { term: string; definition: string } | n
   if (/\d$/.test(term) && /^\d/.test(definition)) return null; // looks like a time or ratio
   if (QUESTION_RE.test(unit.text) || ANSWER_RE.test(unit.text)) return null;
   return { term, definition };
-}
-
-function sentencesOf(text: string): string[] {
-  return text
-    .split(/(?<=[.!?])\s+(?=\S)/)
-    .map((s) => s.trim())
-    .filter(Boolean);
 }
 
 const FIGURE_RE = /\[\[fig:([a-z0-9-]+)\]\]/g;
@@ -209,13 +179,10 @@ function questionFromHeading(heading: string): string {
   if (/[?？]/.test(clean)) return clean;
   const inverted = clean.match(/^(why|how)\s+(.+?)\s+(is|are|was|were|can|could|should|would|does|do|did)\s+(.+)$/i);
   if (inverted) return `${inverted[1]} ${inverted[3]} ${inverted[2]} ${inverted[4]}?`;
-  if (/^why\s+a\s+posterior\s+and\s+not\s+a\s+point\s+estimate$/i.test(clean)) return 'Why use a posterior rather than a point estimate?';
-  if (/^why\s+the\s+two\s+agree$/i.test(clean)) return 'Why do the two methods agree?';
   if (/^how\s+(?:these|those)\b/i.test(clean)) return clean.replace(/^how\s+/i, 'How do ') + '?';
   if (/^what\s+it\s+is$/i.test(clean)) return 'What is it?';
   if (/^what\s+it\s+produces$/i.test(clean)) return 'What does it produce?';
   if (/^(?:why|how|what|when|where|which|who|can|does|do|is|are|should|could|would)\b/i.test(clean)) return `${clean}?`;
-  if (/^the question$/i.test(clean)) return 'What question is this analysis trying to answer?';
   return `What is the key idea in “${clean}”?`;
 }
 
@@ -225,7 +192,7 @@ function firstSectionAnswer(blocks: Block[], headingIndex: number, depth: number
     const block = blocks[index];
     if (block.type === 'heading' && block.depth <= depth) break;
     // Q/A pairs under a heading are already cards; a heading over them is a grouping, not a question.
-    if (block.type === 'para' && (QUESTION_RE.test(block.text) || ANSWER_RE.test(block.text) || EXPLICIT_CLOZE_RE.test(block.text))) continue;
+    if (block.type === 'para' && (QUESTION_RE.test(block.text) || ANSWER_RE.test(block.text))) continue;
     if (block.type === 'para' && block.text.length >= 28) pieces.push(block.text);
     else if (block.type === 'list' && pieces.length === 0) {
       pieces.push(...block.items.slice(0, 3).map((item) => item.text));
@@ -253,19 +220,9 @@ function sectionCards(doc: ParsedDoc): Array<{ term: string; definition: string;
   return cards;
 }
 
-function usefulClozeTarget(target: string, sentence: string): boolean {
-  const clean = target.replace(/\s+/g, ' ').trim();
-  const key = normalizeKey(clean);
-  const words = clean.split(/\s+/).filter(Boolean);
-  if (!key || GENERIC_CLOZE_TARGETS.has(key)) return false;
-  if (words.length > 8 || clean.length > 72 || /[.!?;:]$/.test(clean)) return false;
-  if (clean.length > sentence.length * 0.48) return false;
-  if (words.length === 1 && clean.length < 5 && !/[A-Z0-9ωχκ]/.test(clean)) return false;
-  return true;
-}
-
-/** Derive all study material from a markdown source. */
+/** Reads the cards out of a saved deck, or out of notes written in Markdown. */
 export function extractStudyMaterial(markdown: string): StudyMaterial {
+  if (isCardDeck(markdown)) return { doc: { title: markdown.match(/^# (.+)$/m)?.[1], blocks: [] }, terms: readDeckCards(markdown) };
   const doc: ParsedDoc = parseMarkdown(markdown);
   const units: Unit[] = [];
   const tables: { block: Extract<Block, { type: 'table' }>; section: string }[] = [];
@@ -324,35 +281,27 @@ export function extractStudyMaterial(markdown: string): StudyMaterial {
   };
 
   // 1) Bold-start and colon definitions, plus Q/A pairs over adjacent units.
-  const defUnitTexts = new Set<string>();
   for (let i = 0; i < units.length; i++) {
     const unit = units[i];
     if (isNonStudySection(unit.section)) continue;
-    if (EXPLICIT_CLOZE_RE.test(unit.text)) {
-      defUnitTexts.add(unit.text);
-      continue;
-    }
     const q = unit.text.match(QUESTION_RE);
     if (q) {
       // "Q: ...? A: ..." on adjacent lines gets merged into one paragraph.
       const inline = q[1].match(/^(.*?[?.!])\s+(?:a|answer)\s*(?:\d+)?\s*[:.)\-–—]\s*(.+)$/i);
       if (inline) {
         addTerm(ensureQuestionMark(inline[1]), inline[2].trim(), unit.section, 'qa', imagesOf(unit.inlines), unit.inlines);
-        defUnitTexts.add(unit.text);
         continue;
       }
       // Same merge, but the prompt has extra text after ? / . / ! (for example an ASR hint).
       const trailing = q[1].match(/^(.*?)\s+(?:a|answer)\s*(?:\d+)?\s*[:.)\-–—]\s*(.+)$/i);
       if (trailing && trailing[2].trim().length >= 4) {
         addTerm(ensureQuestionMark(trailing[1]), trailing[2].trim(), unit.section, 'qa', imagesOf(unit.inlines), unit.inlines);
-        defUnitTexts.add(unit.text);
         continue;
       }
       const next = units[i + 1];
       const a = next?.text.match(ANSWER_RE);
       if (a) {
         addTerm(ensureQuestionMark(q[1]), a[1].trim(), unit.section, 'qa', imagesOf(next.inlines), next.inlines);
-        defUnitTexts.add(unit.text).add(next.text);
         i += 1;
         continue;
       }
@@ -360,13 +309,11 @@ export function extractStudyMaterial(markdown: string): StudyMaterial {
     const bold = termFromBoldStart(unit);
     if (bold) {
       addTerm(bold.term, bold.definition, unit.section, 'bold', imagesOf(unit.inlines));
-      defUnitTexts.add(unit.text);
       continue;
     }
     const colon = termFromColonLine(unit);
     if (colon) {
       addTerm(colon.term, colon.definition, unit.section, 'colon', imagesOf(unit.inlines));
-      defUnitTexts.add(unit.text);
     }
   }
 
@@ -396,125 +343,11 @@ export function extractStudyMaterial(markdown: string): StudyMaterial {
     addTerm(card.term, card.definition, card.section, 'section');
   }
 
-  // 4) Cloze cards. Prose sentences first (blank a meaningful bold concept or a known term),
-  //    then definition lines with the term blanked out.
-  const clozes: ClozeCard[] = [];
-  const seenClozes = new Set<string>();
-  const termMatchers = terms
-    .filter((t) => t.source !== 'section' && t.source !== 'qa' && t.term.length >= 3 && !/[?？]$/.test(t.term))
-    .map((t) => ({ term: t.term, re: new RegExp(`\\b${escapeRegExp(t.term)}\\b`, 'i') }))
-    .sort((a, b) => b.term.length - a.term.length);
-
-  const addCloze = (sentence: string, answer: string, section: string) => {
-    if (clozes.length >= MAX_CLOZES) return;
-    const trimmed = sentence.replace(/\s+/g, ' ').trim();
-    const target = answer.trim();
-    if (trimmed.length < 30 || trimmed.length > 280) return;
-    if (target.length < 2 || target.length > 60 || !/[a-zA-Z0-9]/.test(target)) return;
-    const re = new RegExp(escapeRegExp(target), 'i');
-    if (!re.test(trimmed)) return;
-    const prompt = trimmed.replace(new RegExp(escapeRegExp(target), 'gi'), BLANK);
-    if (!prompt.includes(BLANK) || prompt.replace(/_/g, '').trim().length < 15) return;
-    const key = normalizeKey(prompt);
-    if (seenClozes.has(key)) return;
-    seenClozes.add(key);
-    clozes.push({ id: hashId(`cloze|${key}|${normalizeKey(target)}`), prompt, answer: target, section });
-  };
-
-  // Imported decks may ask for a deliberate blank alongside the Q/A card.
-  // The marked word is visible in Notes and becomes the answer in Blanks/Quiz.
-  for (const unit of units) {
-    if (isNonStudySection(unit.section)) continue;
-    const authored = unit.text.match(EXPLICIT_CLOZE_RE);
-    if (!authored) continue;
-    addCloze(`${authored[1]}${authored[2]}${authored[3]}`, authored[2], unit.section);
-  }
-
-  for (const unit of units) {
-    if (defUnitTexts.has(unit.text) || isNonStudySection(unit.section)) continue;
-    const boldSpans = unit.inlines.filter((r) => r.kind === 'bold').map((r) => r.text.trim());
-    for (const sentence of sentencesOf(unit.text)) {
-      const bold = boldSpans
-        .filter((span) => span && sentence.toLowerCase().includes(span.toLowerCase()) && usefulClozeTarget(span, sentence))
-        .sort((a, b) => b.length - a.length)[0];
-      if (bold && bold.length < sentence.length * 0.8) {
-        addCloze(sentence, bold, unit.section);
-        continue;
-      }
-      const known = termMatchers.find((t) => t.re.test(sentence));
-      if (known && known.term.length < sentence.length * 0.8 && usefulClozeTarget(known.term, sentence)) {
-        addCloze(sentence, known.term, unit.section);
-      }
-    }
-  }
-
-  for (const card of terms) {
-    if (clozes.length >= MAX_CLOZES) break;
-    if (
-      card.source === 'section'
-      || card.source === 'qa'
-      || card.definition.length < 12
-      || /[?？]$/.test(card.term)
-      || /^(?:update|note|caveat)\b/i.test(card.term)
-      || !usefulClozeTarget(card.term, `${card.term} — ${card.definition}`)
-    ) continue;
-    const def = card.definition.replace(new RegExp(`\\b${escapeRegExp(card.term)}\\b`, 'gi'), BLANK);
-    const prompt = `${BLANK} — ${def}`;
-    const key = normalizeKey(prompt);
-    if (seenClozes.has(key)) continue;
-    seenClozes.add(key);
-    clozes.push({ id: hashId(`cloze|${key}|${normalizeKey(card.term)}`), prompt, answer: card.term, section: card.section });
-  }
-
-  // 5) Outline and stats.
-  const outline: OutlineNode[] = [];
-  for (const block of doc.blocks) {
-    if (block.type === 'heading' && block.depth <= 3) {
-      outline.push({ id: block.id, title: block.text, depth: block.depth });
-    }
-  }
-
-  const words = countWords(doc.blocks);
-  const stats: DocStats = {
-    words,
-    readingMinutes: Math.max(1, Math.round(words / 200)),
-    sections: outline.length,
-    terms: terms.length,
-    clozes: clozes.length,
-  };
-
-  return { doc, terms, clozes, outline, stats };
+  return { doc, terms };
 }
 
 function ensureQuestionMark(q: string): string {
   const t = q.trim();
   if (/[?？.!]$/.test(t) || /[?？]/.test(t)) return t;
   return `${t}?`;
-}
-
-function countWords(blocks: Block[]): number {
-  let count = 0;
-  for (const block of blocks) {
-    if (block.type === 'heading' || block.type === 'para') {
-      count += block.text.split(/\s+/).filter(Boolean).length;
-    } else if (block.type === 'list') {
-      count += countListWords(block);
-    } else if (block.type === 'quote') {
-      count += countWords(block.blocks);
-    } else if (block.type === 'table') {
-      for (const row of [block.header, ...block.rows]) {
-        for (const cell of row) count += cell.split(/\s+/).filter(Boolean).length;
-      }
-    }
-  }
-  return count;
-}
-
-function countListWords(list: Extract<Block, { type: 'list' }>): number {
-  let count = 0;
-  for (const item of list.items) {
-    count += item.text.split(/\s+/).filter(Boolean).length;
-    if (item.children) count += countListWords(item.children);
-  }
-  return count;
 }

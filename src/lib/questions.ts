@@ -1,7 +1,7 @@
-import type { ClozeCard, TermCard } from '../model';
+import type { TermCard } from '../model';
 import { normalizeKey } from './extract';
 
-export type QuizKind = 'def-to-term' | 'term-to-def' | 'cloze';
+export type QuizKind = 'def-to-term' | 'term-to-def';
 
 export interface QuizQuestion {
   cardId: string;
@@ -64,48 +64,24 @@ function pickDistractors(pool: string[], correct: string, count: number, rng: ()
 export interface QuizOptions {
   count?: number;
   seed?: number;
-  /** Restrict to these card ids (e.g. weak cards). */
+  /** Ask only these cards. */
   cardIds?: Set<string>;
 }
 
-export function buildQuiz(terms: TermCard[], clozes: ClozeCard[], opts: QuizOptions = {}): QuizQuestion[] {
-  const seed = opts.seed ?? 1;
-  const rng = mulberry32(seed);
-  const pickedTerms = opts.cardIds ? terms.filter((t) => opts.cardIds!.has(t.id)) : terms;
-  const pickedClozes = opts.cardIds ? clozes.filter((c) => opts.cardIds!.has(c.id)) : clozes;
+export function buildQuiz(terms: TermCard[], opts: QuizOptions = {}): QuizQuestion[] {
+  if (terms.length < 4) return [];
+  const rng = mulberry32(opts.seed ?? 1);
+  const candidates = opts.cardIds ? terms.filter((t) => opts.cardIds!.has(t.id)) : terms;
   const questions: QuizQuestion[] = [];
   const termPool = terms.map((term) => term.term);
   const definitionPool = terms.map((term) => term.definition);
-  const answerPool = [...new Set([
-    ...clozes.map((c) => c.answer),
-    ...terms.flatMap((term) => {
-      if (!/[?？]$/.test(term.term) && term.source !== 'section') return [term.term];
-      // Q/A imports put a full question in `term`; short answers can still
-      // supply plausible blank choices without turning prompts into options.
-      return term.definition.length <= 40 && term.definition.split(/\s+/).length <= 5
-        && !/[?？]$/.test(term.definition) ? [term.definition] : [];
-    }),
-  ])];
-  const candidates: Array<{ type: 'term'; card: TermCard; index: number } | { type: 'cloze'; card: ClozeCard }> = [
-    ...(terms.length >= 4 ? pickedTerms.map((card, index) => ({ type: 'term' as const, card, index })) : []),
-    ...(answerPool.length >= 4 ? pickedClozes.map((card) => ({ type: 'cloze' as const, card })) : []),
-  ];
   const wanted = opts.count && opts.count > 0 ? Math.min(opts.count, candidates.length) : candidates.length;
-  // The usual 5–20 question round should not build distractors for every card
-  // in a large imported presentation. Keep looking if a candidate has too few.
-  for (const candidate of shuffle(candidates, rng)) {
+  // A short round shouldn't build wrong answers for every card in a large deck.
+  for (const { card, index } of shuffle(candidates.map((card, index) => ({ card, index })), rng)) {
     if (questions.length >= wanted) break;
-    if (candidate.type === 'cloze') {
-      const cloze = candidate.card;
-      const options = pickDistractors(answerPool, cloze.answer, 3, rng);
-      if (options.length < 2) continue;
-      questions.push(finishQuestion(cloze.id, 'cloze', cloze.prompt, cloze.answer, options, cloze.section, rng));
-      continue;
-    }
-    const { card, index } = candidate;
-    // Authored Q/A and section prompts keep their question on the front.
-    const askForTerm = card.source !== 'section' && card.source !== 'qa' && index % 2 === 0;
-    if (askForTerm) {
+    // Questions keep their question on the front.
+    const asksQuestion = card.source === 'section' || card.source === 'qa' || /[?？]$/.test(card.term) || card.term.includes('____');
+    if (!asksQuestion && index % 2 === 0) {
       const options = pickDistractors(termPool, card.term, 3, rng);
       if (options.length < 2) continue;
       questions.push(finishQuestion(card.id, 'def-to-term', card.definition, card.term, options, card.section, rng));
@@ -115,7 +91,7 @@ export function buildQuiz(terms: TermCard[], clozes: ClozeCard[], opts: QuizOpti
       questions.push(finishQuestion(card.id, 'term-to-def', card.term, card.definition, options, card.section, rng));
     }
   }
-  return shuffle(questions, rng);
+  return questions;
 }
 
 function finishQuestion(
@@ -137,10 +113,43 @@ export interface MatchPair {
   definition: string;
 }
 
-/** Sample up to `size` term/definition pairs for a match round. */
+/** Longest side that still fits on a tile. */
+export const TILE_TEXT = 90;
+
+/** Cards short enough to match on tiles. */
+export function matchable(terms: TermCard[]): TermCard[] {
+  const seen = new Set<string>();
+  return terms.filter((term) => {
+    const key = normalizeKey(term.definition) || term.definition;
+    if (term.term.length > TILE_TEXT || term.definition.length > TILE_TEXT || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Up to `size` pairs for a round of Match. */
 export function buildMatchRound(terms: TermCard[], size: number, seed: number): MatchPair[] {
-  const rng = mulberry32(seed);
-  return shuffle(terms, rng)
+  return shuffle(matchable(terms), mulberry32(seed))
     .slice(0, Math.max(0, size))
     .map((t) => ({ id: t.id, term: t.term, definition: t.definition }));
+}
+
+export interface TypedQuestion {
+  cardId: string;
+  prompt: string;
+  answer: string;
+}
+
+const TYPED_ANSWER = 60;
+
+/** Questions answered by typing. The shorter side is the one to type. */
+export function typedQuestions(terms: TermCard[]): TypedQuestion[] {
+  return terms.flatMap((term) => {
+    const typeable = (text: string) => text.length <= TYPED_ANSWER && /[\p{L}\p{N}]/u.test(text) && !/[?？]$/.test(text);
+    const back = typeable(term.definition);
+    const front = typeable(term.term) && !term.term.includes('____');
+    if (!back && !front) return [];
+    if (back && (!front || term.definition.length <= term.term.length)) return [{ cardId: term.id, prompt: term.term, answer: term.definition }];
+    return [{ cardId: term.id, prompt: term.definition, answer: term.term }];
+  });
 }

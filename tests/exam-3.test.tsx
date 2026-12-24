@@ -1,11 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CardsHome } from '../src/components/CardsHome';
-import { Library } from '../src/components/Library';
+import { Home } from '../src/components/Home';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { ensureQuizletLibrary, markExamImport } from '../src/lib/quizlet-library';
-import { EXAM_2_SET_ID, EXAM_3_MARKDOWN, EXAM_3_SET_ID, EXAM_3_SET_TITLE } from '../src/lib/sample';
+import { markExamImport } from '../src/lib/library-rules';
+import { ensureQuizletLibrary } from '../src/lib/quizlet-library';
+import { EXAM_2_SET_ID, EXAM_3_MARKDOWN, EXAM_3_SET_ID, EXAM_3_SET_TITLE } from '../src/lib/course-decks';
 import { defaultData, upsertSet } from '../src/lib/store';
 
 describe('Exam 3', () => {
@@ -38,18 +38,12 @@ describe('Exam 3', () => {
     }
   });
 
-  it('lists Exam 3 on Cards and offers it as a Library shortcut and import destination', () => {
+  it('lists Exam 3 on the home page under the course name', () => {
     const data = ensureQuizletLibrary(defaultData(), 100);
-    const materialFor = (set: { markdown: string }) => extractStudyMaterial(set.markdown);
-    const sets = data.sets.map(set => ({ set, material: materialFor(set) }));
-    const cards = renderToStaticMarkup(createElement(CardsHome, { sets, onStudy: () => {} }));
-    expect(cards).toContain(EXAM_3_SET_TITLE);
-    const library = renderToStaticMarkup(createElement(Library, {
-      data, materialFor, onImport: () => {}, onOpen: () => {}, onDelete: () => {},
-      onExport: () => {}, allowOwnerSets: true, canImport: true,
+    const html = renderToStaticMarkup(createElement(Home, {
+      data, decks: data.sets, cardsOf: (set) => extractStudyMaterial(set.markdown).terms, onOpen() {}, onNew() {}, onEdit() {}, onShare() {}, onDownload() {}, onRemove() {}, onBackup() {}, onRestore() {},
     }));
-    expect(library).toContain('Open Exam 3');
-    expect(library).toMatch(/<input[^>]*name="import-target"[^>]*\/>Exam 3<\/label>/);
-    expect(library).not.toContain('Remove Exam 3');
+    expect(html).toContain('>Exam 3<');
+    expect(html).toContain('CSCE 627, ');
   });
 });

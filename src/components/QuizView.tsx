@@ -1,242 +1,116 @@
-import { useMemo, useState } from 'react';
-import { ArrowRight, Check, RotateCcw, X } from 'lucide-react';
-import type { SetProgress, StudyMaterial, TermCard } from '../model';
+import { useState } from 'react';
+import { Check, X } from 'lucide-react';
+import type { SetProgress, TermCard } from '../model';
 import { buildQuiz, type QuizQuestion } from '../lib/questions';
-import { weakCardIds } from '../lib/store';
-import { EmptyModeNote } from './Flashcards';
-import { ExamFigure } from './Machine';
+import { learningIds } from '../lib/store';
+import { CardMedia } from './Figure';
+import { MissedList } from './Flashcards';
 
 interface QuizViewProps {
-  material: StudyMaterial;
+  terms: TermCard[];
   progress: SetProgress;
   onAnswer: (cardId: string, correct: boolean) => void;
 }
 
-type Phase = 'setup' | 'run' | 'end';
+const LENGTHS = [5, 10, 20];
 
-interface Answered {
-  question: QuizQuestion;
-  picked: number;
-}
-
-export function QuizView({ material, progress, onAnswer }: QuizViewProps) {
-  const [phase, setPhase] = useState<Phase>('setup');
+export function QuizView({ terms, progress, onAnswer }: QuizViewProps) {
   const [length, setLength] = useState(10);
-  const [weakOnly, setWeakOnly] = useState(false);
+  const [learningOnly, setLearningOnly] = useState(false);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [index, setIndex] = useState(0);
-  const [picked, setPicked] = useState<number | null>(null);
-  const [answered, setAnswered] = useState<Answered[]>([]);
-  const [weakNote, setWeakNote] = useState('');
+  const [picks, setPicks] = useState<number[]>([]);
 
-  const allIds = useMemo(
-    () => [...material.terms.map((t) => t.id), ...material.clozes.map((c) => c.id)],
-    [material],
-  );
+  const learning = learningIds(progress, terms.map((term) => term.id));
+  const cardOf = (id: string) => terms.find((term) => term.id === id);
 
-  if (material.terms.length < 4) {
-    return (
-      <EmptyModeNote text="Quizzes need at least four term cards to build multiple-choice options. Add more “**Term**: definition” lines to your notes." />
-    );
-  }
-
-  const start = (ids?: Set<string>) => {
-    const weakIds = weakOnly ? weakCardIds(progress, allIds) : undefined;
-    if (!ids && weakOnly && weakIds && weakIds.size === 0) {
-      setWeakNote('Nothing is weak right now. Every card in this set is mastered.');
-      setPhase('setup');
-      return;
-    }
-    setWeakNote('');
-    const cardIds = ids ?? weakIds;
-    const built = buildQuiz(material.terms, material.clozes, {
-      count: length,
-      seed: (Date.now() % 2147483647) || 1,
-      cardIds: cardIds && cardIds.size > 0 ? cardIds : undefined,
-    });
-    setQuestions(built);
+  const start = (only?: Set<string>) => {
+    const cardIds = only ?? (learningOnly && learning.size > 0 ? learning : undefined);
+    setQuestions(buildQuiz(terms, { count: only ? 0 : length, seed: (Date.now() % 2147483647) || 1, cardIds }));
     setIndex(0);
-    setPicked(null);
-    setAnswered([]);
-    setPhase(built.length > 0 ? 'run' : 'setup');
+    setPicks([]);
   };
 
-  if (phase === 'setup') {
-    const weakCount = weakCardIds(progress, allIds).size;
+  if (questions.length === 0) {
     return (
-      <div className="quiz-setup fade-in">
-        <h2>Quiz yourself</h2>
-        <p className="quiz-sub">Multiple choice from your notes: terms, definitions and fill-in-the-blank.</p>
-        <div className="setup-row">
-          <span className="field-label">Questions</span>
-          <div className="toolbar-group" role="group" aria-label="Quiz length">
-            {[5, 10, 20, 0].map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={`chip ${length === n ? 'chip-active' : ''}`}
-                onClick={() => setLength(n)}
-              >
-                {n === 0 ? 'All' : n}
-              </button>
-            ))}
-          </div>
-        </div>
-        <label className="setup-row check-row">
-          <input
-            type="checkbox"
-            checked={weakOnly}
-            onChange={(e) => {
-              setWeakOnly(e.target.checked);
-              if (!e.target.checked) setWeakNote('');
-            }}
-          />
-          <span>
-            Focus weak cards only{weakCount > 0 ? ` (${weakCount})` : ''}
-          </span>
-        </label>
-        {weakNote && <p className="quiz-sub" role="status">{weakNote}</p>}
-        <button type="button" className="btn btn-primary btn-lg" onClick={() => start()}>
-          Start quiz
-        </button>
+      <div className="setup">
+        <fieldset>
+          <legend>How many questions?</legend>
+          {[...LENGTHS.filter((n) => n < terms.length), 0].map((n) => (
+            <button key={n} type="button" className="chip" aria-pressed={length === n || (n === 0 && length >= terms.length)} onClick={() => setLength(n)}>
+              {n === 0 ? `All ${terms.length}` : n}
+            </button>
+          ))}
+        </fieldset>
+        {learning.size > 0 && learning.size < terms.length && (
+          <label className="check">
+            <input type="checkbox" checked={learningOnly} onChange={(event) => setLearningOnly(event.target.checked)} />
+            Only the {learning.size} I’m still learning
+          </label>
+        )}
+        <button type="button" className="btn btn-primary" onClick={() => start()}>Start quiz</button>
       </div>
     );
   }
 
-  if (phase === 'end') {
-    const right = answered.filter((a) => a.picked === a.question.answerIndex);
-    const missed = answered.filter((a) => a.picked !== a.question.answerIndex);
-    const pct = answered.length > 0 ? Math.round((right.length / answered.length) * 100) : 0;
+  if (index >= questions.length) {
+    const missed = questions.filter((question, i) => picks[i] !== question.answerIndex);
     return (
-      <div className="quiz-end fade-in">
-        <h2>Score: {pct}%</h2>
-        <p className="round-score">
-          {right.length} of {answered.length} correct
-        </p>
-        {missed.length > 0 && (
-          <div className="missed-list">
-            <h3>Worth another look</h3>
-            {missed.map((a, i) => (
-              <div key={i} className="missed-item">
-                <div className="missed-q">{a.question.prompt}</div>
-                <div className="missed-a">
-                  <Check size={14} aria-hidden /> {a.question.options[a.question.answerIndex]}
-                </div>
-                <LockedAnswerMedia term={material.terms.find((term) => term.id === a.question.cardId)} />
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="round-actions">
-          <button type="button" className="btn btn-primary" onClick={() => start()}>
-            <RotateCcw size={16} aria-hidden /> New quiz
-          </button>
+      <div className="summary">
+        <h2>{questions.length - missed.length} of {questions.length} right</h2>
+        <div className="row">
           {missed.length > 0 && (
-            <button
-              type="button"
-              className="btn"
-              onClick={() => start(new Set(missed.map((a) => a.question.cardId)))}
-            >
-              Retry missed only
+            <button type="button" className="btn btn-primary" onClick={() => start(new Set(missed.map((question) => question.cardId)))}>
+              Try the {missed.length} you missed
             </button>
           )}
-          <button type="button" className="btn btn-ghost" onClick={() => setPhase('setup')}>
-            Settings
-          </button>
+          <button type="button" className={`btn ${missed.length === 0 ? 'btn-primary' : ''}`} onClick={() => setQuestions([])}>New quiz</button>
         </div>
+        {missed.length > 0 && <MissedList cards={missed.flatMap((question) => cardOf(question.cardId) ?? [])} />}
       </div>
     );
   }
 
   const question = questions[index];
-  const asked = material.terms.find((term) => term.id === question.cardId);
-  const kindLabel =
-    question.kind === 'def-to-term'
-      ? 'Which term matches this definition?'
-      : question.kind === 'term-to-def'
-        ? (asked?.source === 'qa' || asked?.source === 'section'
-          ? 'Which answer matches this question?'
-          : 'What does this term mean?')
-        : 'Fill in the blank';
-
-  const pick = (optionIndex: number) => {
-    if (picked !== null) return;
-    setPicked(optionIndex);
-    onAnswer(question.cardId, optionIndex === question.answerIndex);
-    setAnswered((list) => [...list, { question, picked: optionIndex }]);
-  };
-
-  const next = () => {
-    if (index + 1 >= questions.length) setPhase('end');
-    else {
-      setIndex(index + 1);
-      setPicked(null);
-    }
-  };
+  const picked = picks[index];
+  const answered = picked !== undefined;
+  const card = cardOf(question.cardId);
 
   return (
-    <div className="quiz-run fade-in" key={index}>
-      <div className="progress-track" aria-hidden>
-        <div className="progress-fill" style={{ width: `${(index / questions.length) * 100}%` }} />
+    <div className="quiz">
+      <div className="stage-bar">
+        <span className="count">Question {index + 1} of {questions.length}</span>
+        <span className="known-bar" aria-hidden><span style={{ width: `${(index / questions.length) * 100}%` }} /></span>
       </div>
-      <div className="quiz-meta">
-        <span className="card-counter">
-          {index + 1} / {questions.length}
-        </span>
-        <span className="meta-chip">{question.section}</span>
+      <h2 className="prompt">{question.prompt}</h2>
+      <div className="answers">
+        {question.options.map((option, i) => (
+          <button
+            key={`${index}-${i}`}
+            type="button"
+            className={!answered ? 'answer' : i === question.answerIndex ? 'answer is-right' : i === picked ? 'answer is-wrong' : 'answer is-other'}
+            disabled={answered}
+            onClick={() => {
+              setPicks((all) => [...all, i]);
+              onAnswer(question.cardId, i === question.answerIndex);
+            }}
+          >
+            <span>{option}</span>
+            {answered && i === question.answerIndex && <Check size={18} aria-label="Right answer" />}
+            {answered && i === picked && i !== question.answerIndex && <X size={18} aria-label="Your answer" />}
+          </button>
+        ))}
       </div>
-
-      <div className="quiz-question">
-        <div className="question-kind">{kindLabel}</div>
-        <div className={`question-prompt ${question.kind === 'cloze' ? 'question-cloze' : ''}`}>{question.prompt}</div>
-      </div>
-
-      <div className="options-list" role="listbox" aria-label="Answer options">
-        {question.options.map((option, i) => {
-          let cls = 'option';
-          if (picked !== null) {
-            if (i === question.answerIndex) cls += ' option-correct';
-            else if (i === picked) cls += ' option-wrong';
-            else cls += ' option-muted';
-          }
-          return (
-            <button key={i} type="button" className={cls} onClick={() => pick(i)} disabled={picked !== null && i !== picked && i !== question.answerIndex}>
-              <span className="option-letter">{String.fromCharCode(65 + i)}</span>
-              <span className="option-text">{option}</span>
-              {picked !== null && i === question.answerIndex && <Check size={16} aria-hidden />}
-              {picked !== null && i === picked && i !== question.answerIndex && <X size={16} aria-hidden />}
-            </button>
-          );
-        })}
-      </div>
-
-      {picked !== null && <LockedAnswerMedia term={asked} />}
-
-      {picked !== null && (
-        <div className="quiz-next-row fade-in">
-          <span className={picked === question.answerIndex ? 'feedback-correct' : 'feedback-wrong'}>
-            {picked === question.answerIndex ? 'Correct!' : 'Not quite.'}
-          </span>
-          <button type="button" className="btn btn-primary" onClick={next} autoFocus>
-            {index + 1 >= questions.length ? 'See results' : 'Next'} <ArrowRight size={16} aria-hidden />
+      {/* A picture belongs to the answer, so it waits until one is picked. */}
+      {answered && card && <CardMedia card={card} />}
+      {answered && (
+        <div className="next-row" role="status">
+          <strong className={picked === question.answerIndex ? 'good' : 'bad'}>{picked === question.answerIndex ? 'Right' : 'Not this time'}</strong>
+          <button type="button" className="btn btn-primary" autoFocus onClick={() => setIndex(index + 1)}>
+            {index + 1 === questions.length ? 'See your score' : 'Next question'}
           </button>
         </div>
       )}
-    </div>
-  );
-}
-
-/** Diagrams and imported figures belong to the answer, so they stay hidden until the choice is locked. */
-function LockedAnswerMedia({ term }: { term?: TermCard }) {
-  if (!term) return null;
-  const images = term.images ?? [];
-  if (!term.figure && images.length === 0) return null;
-  return (
-    <div className="quiz-answer-media">
-      {term.figure ? <ExamFigure id={term.figure} /> : null}
-      {images.map((img, i) => (
-        <img className="quiz-import-image" src={img.src} alt={img.alt} key={`${img.src}:${i}`} loading="lazy" />
-      ))}
     </div>
   );
 }

@@ -1,9 +1,8 @@
 import JSZip from 'jszip';
 import { DOMParser } from '@xmldom/xmldom';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { extractStudyMaterial } from '../src/lib/extract';
-import { pptxToMarkdown } from '../src/lib/pptx-import';
-import { buildQuiz } from '../src/lib/questions';
+import type { DeckCard } from '../src/lib/deck-text';
+import { cardsFromSlides } from '../src/lib/pptx-import';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
@@ -87,9 +86,7 @@ async function deck(slides: FixtureSlide[]): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: 'arraybuffer' });
 }
 
-function questions(markdown: string): string[] {
-  return extractStudyMaterial(markdown).terms.map((card) => card.term);
-}
+const fronts = (cards: DeckCard[]) => cards.map((card) => card.front);
 
 async function fixture(): Promise<ArrayBuffer> {
   const zip = new JSZip();
@@ -126,7 +123,7 @@ afterAll(() => vi.unstubAllGlobals());
 describe('PPTX import', () => {
   it('follows presentation order, splits concepts, reads notes and tables, and attaches a figure', async () => {
     const updates: number[] = [];
-    const converted = await pptxToMarkdown(await fixture(), {
+    const converted = await cardsFromSlides(await fixture(), {
       fallbackTitle: 'fallback.pptx',
       onProgress: ({ slide }) => updates.push(slide),
     });
@@ -137,210 +134,192 @@ describe('PPTX import', () => {
     expect(converted.stats.notes).toBe(1);
     expect(converted.stats.figures).toBe(1);
     expect(updates).toEqual([1, 2, 3, 4]);
-    expect(converted.markdown).toContain('## Cell Biology — Energy Systems');
-    expect(converted.markdown).not.toContain('## Agenda');
-    expect(converted.markdown).toContain('data:image/png;base64,');
-    expect(converted.markdown).toContain('Electron transport chain converts electron energy into a proton gradient');
-
-    const material = extractStudyMaterial(converted.markdown);
-    expect(material.terms.length).toBe(converted.stats.cards);
-    const questions = material.terms.map((card) => card.term);
-    expect(questions.filter((question) => question === 'What is ATP?')).toHaveLength(1);
-    expect(questions).toContain('What is Matrix?');
-    expect(questions).toContain('What does Citric acid cycle produce?');
-    expect(questions).toContain('What does Electron transport chain use?');
-    expect(questions).toContain('What does Electron transport chain convert?');
-    expect(questions).toContain('What is Proton gradient?');
-    expect(questions).toContain('What powers ATP synthase?');
-    expect(questions).toContain('What does ATP synthase convert?');
-    expect(questions).toContain('What does Figure 1 in Energy Systems show?');
-    expect(material.terms.find((card) => card.term.includes('Figure 1'))?.images?.[0].src).toMatch(/^data:image\/png;base64,/);
-    expect(material.terms.length).toBeGreaterThan(4);
+    expect(converted.cards.some((card) => card.section === 'Cell Biology: Energy Systems')).toBe(true);
+    expect(converted.cards.some((card) => card.section === 'Agenda')).toBe(false);
+    expect(converted.cards.length).toBe(converted.stats.cards);
+    const front = (text: string) => converted.cards.filter((card) => card.front === text);
+    expect(front('ATP')).toHaveLength(1);
+    expect(front('ATP')[0].back).toBe('the energy currency of a cell');
+    expect(front('Matrix')[0].back).toBe('Inner compartment of the mitochondrion');
+    expect(front('Proton gradient')).toHaveLength(1);
+    for (const question of [
+      'What does Citric acid cycle produce?', 'What does Electron transport chain use?', 'What does Electron transport chain convert?',
+      'What powers ATP synthase?', 'What does ATP synthase convert?',
+    ]) expect(front(question), question).toHaveLength(1);
+    expect(front('What does Figure 1 in Energy Systems show?')[0].images?.[0].src).toMatch(/^data:image\/png;base64,/);
   });
 
   it('reports a useful error for a presentation with no study content', async () => {
     const zip = new JSZip();
     zip.file('ppt/slides/slide1.xml', slide(shape('Section divider', 'title')));
-    await expect(pptxToMarkdown(await zip.generateAsync({ type: 'arraybuffer' })))
-      .rejects.toThrow('No study cards');
+    await expect(cardsFromSlides(await zip.generateAsync({ type: 'arraybuffer' })))
+      .rejects.toThrow('No cards could be made');
   });
 
   it('keeps the figure caption when the image exceeds its budget', async () => {
-    const converted = await pptxToMarkdown(await fixture(), { maxMarkdownChars: 50_000 });
+    const converted = await cardsFromSlides(await fixture(), { maxChars: 50_000 });
     expect(converted.stats.figures).toBe(0);
     expect(converted.stats.skippedFigures).toBe(1);
-    expect(converted.markdown).toContain('What does Figure 1 in Energy Systems show?');
+    expect(fronts(converted.cards)).toContain('What does Figure 1 in Energy Systems show?');
   });
 
   it('splits numbered, semicolon, definition-plus-example, and comparison bullets into separate facts', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Concept Splits', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Concept Splits', 'title')
       + shape('ATP: cellular energy currency used by enzymes; NADH: reduced electron carrier used by the respiratory chain')
       + shape('1) Chloroplasts are organelles that capture sunlight 2) Mitochondrion produces ATP for cellular work')
       + shape('Osmosis is movement of water through a semipermeable membrane; Example: water entering a swollen cell')
       + shape('Mitosis vs Meiosis: mitosis preserves chromosome count; meiosis halves chromosome count') }]));
-    const prompts = questions(converted.markdown);
-    expect(prompts).toContain('What is ATP?');
-    expect(prompts).toContain('What is NADH?');
-    expect(prompts).toContain('What are Chloroplasts?');
+    const prompts = fronts(converted.cards);
+    expect(prompts).toContain('ATP');
+    expect(prompts).toContain('NADH');
+    expect(prompts).toContain('Chloroplasts');
     expect(prompts).toContain('What does Mitochondrion produce?');
-    expect(prompts).toContain('What is Osmosis?');
+    expect(prompts).toContain('Osmosis');
     expect(prompts).toContain('What is an example of Osmosis?');
     expect(prompts).toContain('How do Mitosis and Meiosis differ?');
     expect(converted.stats.cards).toBeGreaterThanOrEqual(7);
   });
 
   it('builds one focused comparison from a versus lead and nested explanations', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Division', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Division', 'title')
       + `<p:sp><p:txBody><a:p><a:pPr lvl="0"/><a:r><a:t>Mitosis vs Meiosis</a:t></a:r></a:p>
         <a:p><a:pPr lvl="1"/><a:r><a:t>Mitosis preserves chromosome count</a:t></a:r></a:p>
         <a:p><a:pPr lvl="1"/><a:r><a:t>Meiosis halves chromosome count</a:t></a:r></a:p></p:txBody></p:sp>` }]));
-    const material = extractStudyMaterial(converted.markdown);
-    expect(material.terms).toHaveLength(1);
-    expect(material.terms[0].term).toBe('How do Mitosis and Meiosis differ?');
-    expect(material.terms[0].definition).toBe('Mitosis preserves chromosome count; Meiosis halves chromosome count');
+    expect(converted.cards).toHaveLength(1);
+    expect(converted.cards[0].front).toBe('How do Mitosis and Meiosis differ?');
+    expect(converted.cards[0].back).toBe('Mitosis preserves chromosome count; Meiosis halves chromosome count');
   });
 
-  it('makes deliberate cloze and reverse cards from short glossary definitions that the quiz consumes', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Energy Glossary', 'title')
+  it('makes one card per definition, with the term alone on the front', async () => {
+    const converted = await cardsFromSlides(await deck([{ body: shape('Energy Glossary', 'title')
       + shape('ATP: the primary energy currency used by cells for work')
-      + shape('NADH: a reduced electron carrier that feeds the respiratory chain')
-      + shape('Matrix: the inner mitochondrial compartment containing cycle enzymes')
-      + shape('Ribosome: a cellular machine that translates messenger RNA into protein') }]));
-    const material = extractStudyMaterial(converted.markdown);
-    expect(material.terms).toHaveLength(converted.stats.cards);
-    expect(material.clozes).toHaveLength(converted.stats.clozeCount);
-    expect(converted.stats.clozeCount).toBe(4);
-    expect(converted.stats.reverseCards).toBe(4);
-    expect(material.clozes.map((card) => card.answer)).toEqual(expect.arrayContaining(['ATP', 'NADH', 'Matrix', 'Ribosome']));
-    expect(material.clozes.find((card) => card.answer === 'ATP')?.prompt).toContain('____ is the primary energy currency');
-    expect(material.terms.find((card) => card.term.startsWith('Which term means “the inner mitochondrial'))?.definition).toBe('Matrix');
-    const quiz = buildQuiz(material.terms, material.clozes, { seed: 7 });
-    expect(quiz.some((question) => question.kind === 'cloze')).toBe(true);
-    expect(quiz.filter((question) => question.kind === 'cloze')
-      .every((question) => question.options.every((option) => !/[?？]$/.test(option)))).toBe(true);
+      + shape('Matrix is the inner mitochondrial compartment containing cycle enzymes')
+      + shape('A chromosome consists of two sister chromatids after replication') }]));
+    expect(converted.cards.map(({ front, back }) => [front, back])).toEqual([
+      ['ATP', 'the primary energy currency used by cells for work'],
+      ['Matrix', 'the inner mitochondrial compartment containing cycle enzymes'],
+      ['A chromosome', 'consists of two sister chromatids after replication'],
+    ]);
   });
 
-  it('keeps an ordinary markdown definition named Cloze distinct from the marked fill-in format', () => {
-    const ordinary = extractStudyMaterial('# Terms\n\nCloze: a deletion-based recall exercise for learning vocabulary');
-    expect(ordinary.terms.find((card) => card.term === 'Cloze')?.definition)
-      .toBe('a deletion-based recall exercise for learning vocabulary');
-    expect(ordinary.clozes).toHaveLength(1);
+  it('puts plain sentences from one slide on one card under its title', async () => {
+    const converted = await cardsFromSlides(await deck([{ body: shape('Causes of the war', 'title')
+      + shape('Taxes rose after the harvest failed twice in three years')
+      + shape('Several towns refused to send soldiers when asked') }]));
+    expect(converted.cards).toEqual([{
+      front: 'Causes of the war',
+      back: 'Taxes rose after the harvest failed twice in three years\nSeveral towns refused to send soldiers when asked',
+      section: 'Causes of the war',
+    }]);
   });
 
   it('pairs term/meaning rows and ignores decorative or empty tables', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Cell Structure', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Cell Structure', 'title')
       + tableRows([['Term', 'Meaning'], ['Matrix', 'inner compartment of the mitochondrion'], ['Cristae', 'folds of the inner mitochondrial membrane']])
       + tableRows([['Logo', 'Logo'], ['', ''], ['Copyright', '2026']]) }]));
-    const prompts = questions(converted.markdown);
-    expect(prompts).toContain('What is Matrix?');
-    expect(prompts).toContain('What is Cristae?');
-    expect(prompts).not.toContain('What is Term?');
-    expect(prompts).not.toContain('What is Copyright?');
+    const prompts = fronts(converted.cards);
+    expect(prompts).toEqual(['Matrix', 'Cristae']);
     expect(converted.stats.tables).toBe(2);
     expect(converted.stats.tableCards).toBe(2);
   });
 
   it('turns comparison rows, including numeric cells, into labeled answers', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Cell Division', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Cell Division', 'title')
       + tableRows([['Feature', 'Mitosis', 'Meiosis'], ['Number of divisions', '1', '2'], ['Chromosome count', 'same number', 'half number']]) }]));
-    const material = extractStudyMaterial(converted.markdown);
     expect(converted.stats.tableCards).toBe(2);
-    expect(material.terms.find((card) => card.term === 'How do Mitosis and Meiosis compare in Number of divisions?')?.definition)
+    expect(converted.cards.find((card) => card.front === 'How do Mitosis and Meiosis compare in Number of divisions?')?.back)
       .toBe('Mitosis: 1; Meiosis: 2');
-    expect(material.terms.find((card) => card.term.includes('Chromosome count'))?.definition)
+    expect(converted.cards.find((card) => card.front.includes('Chromosome count'))?.back)
       .toBe('Mitosis: same number; Meiosis: half number');
   });
 
   it('pairs each attribute header with its row key in multi-column tables', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Metabolism', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Metabolism', 'title')
       + tableRows([['Process', 'Location', 'Product'],
         ['Glycolysis', 'cytosol of the cell', 'two pyruvate molecules'],
         ['Citric acid cycle', 'mitochondrial matrix', 'reduced electron carriers']]) }]));
     expect(converted.stats.tableCards).toBe(4);
-    const prompts = questions(converted.markdown);
+    const prompts = fronts(converted.cards);
     expect(prompts).toContain('For Glycolysis, what is location?');
     expect(prompts).toContain('For Glycolysis, what is product?');
     expect(prompts).toContain('For Citric acid cycle, what is location?');
-    expect(prompts).not.toContain('What is Process?');
+    expect(prompts).not.toContain('Process');
   });
 
   it('pairs two figures with captions below by position and uses matching figure notes', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Respiration', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Respiration', 'title')
       + placedPicture('Electron transport diagram', 'rIdImage1', 0, 1_000_000)
       + placedPicture('ATP synthase rotor', 'rIdImage2', 4_000_000, 1_000_000)
       + placedShape('ATP synthase rotor driven by the proton gradient', 4_000_000, 2_200_000)
       + placedShape('Figure 1: electron transport chain in the inner membrane', 0, 2_200_000),
     notes: shape('Figure 2: proton flow rotates ATP synthase to produce ATP', 'body'),
     images: ['rIdImage1', 'rIdImage2'] }]));
-    const material = extractStudyMaterial(converted.markdown);
     expect(converted.stats.figures).toBe(2);
     expect(converted.stats.notesCards).toBe(0);
-    const first = material.terms.find((card) => card.term === 'What does Figure 1 in Respiration show?');
-    const second = material.terms.find((card) => card.term === 'What does Figure 2 in Respiration show?');
-    expect(first?.definition).toContain('electron transport chain');
-    expect(second?.definition).toContain('proton flow rotates ATP synthase');
+    const first = converted.cards.find((card) => card.front === 'What does Figure 1 in Respiration show?');
+    const second = converted.cards.find((card) => card.front === 'What does Figure 2 in Respiration show?');
+    expect(first?.back).toContain('electron transport chain');
+    expect(second?.back).toContain('proton flow rotates ATP synthase');
     expect(first?.images?.[0].src).toMatch(/^data:image\/png;base64,/);
     expect(second?.images?.[0].src).toMatch(/^data:image\/png;base64,/);
   });
 
   it('uses a numbered note as the caption when a figure has no nearby body caption', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Respiration', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Respiration', 'title')
       + placedPicture('', 'rIdImage1', 1_000_000, 1_000_000),
     notes: shape('Figure 3: electron carriers donate energy to build a proton gradient', 'body'), images: ['rIdImage1'] }]));
     expect(converted.stats.figures).toBe(1);
-    expect(questions(converted.markdown)).toContain('What does Figure 3 in Respiration show?');
+    expect(fronts(converted.cards)).toContain('What does Figure 3 in Respiration show?');
   });
 
   it('keeps a useful caption when its image relationship is missing', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Respiration', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Respiration', 'title')
       + placedPicture('', 'rIdMissing', 1_000_000, 1_000_000)
       + placedShape('Figure 1: proton pumping across the mitochondrial inner membrane', 1_000_000, 2_200_000) }]));
-    const figure = extractStudyMaterial(converted.markdown).terms.find((card) => card.term.includes('Figure 1'));
+    const figure = converted.cards.find((card) => card.front.includes('Figure 1'));
     expect(converted.stats.figures).toBe(0);
     expect(converted.stats.skippedFigures).toBe(1);
-    expect(figure?.definition).toContain('proton pumping');
+    expect(figure?.back).toContain('proton pumping');
     expect(figure?.images).toBeUndefined();
   });
 
   it('skips tiny decorative icons without consuming the figure budget', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Respiration', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Respiration', 'title')
       + shape('ATP synthase converts proton flow into chemical energy')
       + placedPicture('Company logo', 'rIdImage1', 0, 0, 100_000, 100_000), images: ['rIdImage1'] }]));
     expect(converted.stats.figures).toBe(0);
     expect(converted.stats.skippedFigures).toBe(0);
-    expect(converted.markdown).not.toContain('Company logo');
-    expect(questions(converted.markdown)).toContain('What does ATP synthase convert?');
+    expect(JSON.stringify(converted.cards)).not.toContain('Company logo');
+    expect(fronts(converted.cards)).toContain('What does ATP synthase convert?');
   });
 
   it('threads a divider topic into ambiguous bullets and mines notes-only slides', async () => {
-    const converted = await pptxToMarkdown(await deck([
+    const converted = await cardsFromSlides(await deck([
       { body: shape('Energy Conversion', 'title') },
       { body: shape('Proton Gradient', 'title') + shape('It stores chemical energy across the inner membrane') },
       { body: shape('Exam Review', 'title'), notes: shape('Remember that mitochondria generate ATP through oxidative phosphorylation', 'body')
         + shape('Exam tip: proton gradient drives ATP synthase during oxidative phosphorylation', 'body')
         + shape('3', 'sldNum') },
     ]));
-    const material = extractStudyMaterial(converted.markdown);
     expect(converted.stats.skippedSlides).toBe(1);
     expect(converted.stats.notes).toBe(1);
     expect(converted.stats.notesCards).toBe(2);
-    expect(material.terms.some((card) => card.section === 'Energy Conversion — Proton Gradient'
-      && card.term.includes('In Energy Conversion — Proton Gradient'))).toBe(true);
-    expect(material.terms.some((card) => card.term === 'What do Mitochondria generate?')).toBe(true);
-    expect(material.terms.map((card) => card.definition)).not.toContain('3');
+    expect(converted.cards).toContainEqual({ front: 'Proton Gradient', back: 'It stores chemical energy across the inner membrane', section: 'Energy Conversion: Proton Gradient' });
+    expect(fronts(converted.cards)).toContain('What do Mitochondria generate?');
+    expect(converted.cards.map((card) => card.back)).not.toContain('3');
   });
 
   it('splits two facts inside one speaker-note reminder and retains useful notes on an ending slide', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Questions?', 'title'),
+    const converted = await cardsFromSlides(await deck([{ body: shape('Questions?', 'title'),
       notes: shape('Remember that mitochondria produce ATP. Ribosomes produce proteins for the cell', 'body') }]));
     expect(converted.stats.notesCards).toBe(2);
-    expect(questions(converted.markdown)).toEqual(expect.arrayContaining([
+    expect(fronts(converted.cards)).toEqual(expect.arrayContaining([
       'What do Mitochondria produce?', 'What do Ribosomes produce?',
     ]));
   });
 
   it('skips agendas, numbered contents, ending slides, and sparse chrome', async () => {
-    const converted = await pptxToMarkdown(await deck([
+    const converted = await cardsFromSlides(await deck([
       { body: shape('Agenda', 'title') + shape('1. Energy systems') + shape('2. Respiration')
         + placedPicture('Corporate slide background', 'rIdImage1', 0, 0), images: ['rIdImage1'] },
       { body: shape('Course Roadmap', 'title') + shape('1. Photosynthesis') + shape('2. Respiration') + shape('3. Practice') },
@@ -350,52 +329,50 @@ describe('PPTX import', () => {
     expect(converted.title).toBe('Energy');
     expect(converted.stats.skippedAgenda).toBe(2);
     expect(converted.stats.skippedSlides).toBe(3);
-    expect(questions(converted.markdown)).toEqual(['What does ATP synthase convert?']);
+    expect(fronts(converted.cards)).toEqual(['What does ATP synthase convert?']);
   });
 
   it('collapses grammar-level duplicates while keeping changed facts for the same question', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('ATP', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('ATP', 'title')
       + shape('ATP: the energy currency of a cell')
       + shape('ATP is the energy currency of the cell')
       + shape('ATP: the energy currency of a bacterial cell') }]));
-    const definitions = extractStudyMaterial(converted.markdown).terms
-      .filter((card) => card.term === 'What is ATP?').map((card) => card.definition);
+    const definitions = converted.cards.filter((card) => card.front === 'ATP').map((card) => card.back);
     expect(definitions).toHaveLength(2);
     expect(definitions).toEqual(expect.arrayContaining(['the energy currency of a cell', 'the energy currency of a bacterial cell']));
   });
 
   it('keeps conflicting numbers and negation even when the other words match', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Division Counts', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Division Counts', 'title')
       + shape('Mitosis: one division produces two daughter cells')
       + shape('Mitosis: two divisions produce two daughter cells')
       + shape('Meiosis: chromosome count is reduced')
       + shape('Meiosis: chromosome count is not reduced') }]));
-    const material = extractStudyMaterial(converted.markdown);
-    expect(material.terms.filter((card) => card.term === 'What is Mitosis?')).toHaveLength(2);
-    expect(material.terms.filter((card) => card.term === 'What is Meiosis?')).toHaveLength(2);
+    expect(converted.cards.filter((card) => card.front === 'Mitosis')).toHaveLength(2);
+    expect(converted.cards.filter((card) => card.front === 'Meiosis')).toHaveLength(2);
   });
 
   it('drops page numbers, slide controls, copyright, and logo labels', async () => {
-    const converted = await pptxToMarkdown(await deck([{ body: shape('Respiration', 'title')
+    const converted = await cardsFromSlides(await deck([{ body: shape('Respiration', 'title')
       + shape('12') + shape('Click to add text') + shape('Copyright 2026')
       + shape('University logo') + shape('ATP synthase converts proton flow into chemical energy') }]));
-    expect(questions(converted.markdown)).toEqual(['What does ATP synthase convert?']);
+    expect(fronts(converted.cards)).toEqual(['What does ATP synthase convert?']);
   });
 
   it('rejects corrupt and empty archives, oversized input, and an aborted conversion', async () => {
-    await expect(pptxToMarkdown(new Uint8Array([1, 2, 3, 4]).buffer)).rejects.toThrow('not a readable PPTX');
-    await expect(pptxToMarkdown(await new JSZip().generateAsync({ type: 'arraybuffer' }))).rejects.toThrow('No slides were found');
-    await expect(pptxToMarkdown(new ArrayBuffer(40 * 1024 * 1024 + 1))).rejects.toThrow('40 MB import limit');
+    await expect(cardsFromSlides(new Uint8Array([1, 2, 3, 4]).buffer)).rejects.toThrow('could not be read');
+    await expect(cardsFromSlides(await new JSZip().generateAsync({ type: 'arraybuffer' }))).rejects.toThrow('No slides were found');
+    await expect(cardsFromSlides(new ArrayBuffer(40 * 1024 * 1024 + 1))).rejects.toThrow('over 40 MB');
     const oversizedXml = new JSZip();
     oversizedXml.file('ppt/slides/slide1.xml', 'x'.repeat(5_000_001));
-    await expect(pptxToMarkdown(await oversizedXml.generateAsync({ type: 'arraybuffer' })))
+    await expect(cardsFromSlides(await oversizedXml.generateAsync({ type: 'arraybuffer' })))
       .rejects.toThrow('oversized XML part');
-    await expect(pptxToMarkdown(await deck([{ body: shape('ATP', 'title')
-      + shape('ATP: the energy currency of the cell') }]), { maxMarkdownChars: 80 }))
-      .rejects.toThrow('converted deck is too large');
+    await expect(cardsFromSlides(await deck([{ body: shape('ATP', 'title')
+      + shape('ATP: the energy currency of the cell') }]), { maxChars: 20 }))
+      .rejects.toThrow('too much in that presentation');
     const controller = new AbortController();
     controller.abort();
-    await expect(pptxToMarkdown(await deck([{ body: shape('ATP', 'title') + shape('ATP: the energy currency of the cell') }]),
+    await expect(cardsFromSlides(await deck([{ body: shape('ATP', 'title') + shape('ATP: the energy currency of the cell') }]),
       { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

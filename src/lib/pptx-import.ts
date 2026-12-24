@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import type { DeckCard } from './deck-text';
 import { normalizeKey } from './extract';
 
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
@@ -6,6 +7,8 @@ const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const MAX_FILE_BYTES = 40 * 1024 * 1024;
 const MAX_SLIDES = 400;
+/** Sentences from one slide that fit on a card. */
+const MAX_LOOSE = 8;
 const MAX_XML_CHARS = 5_000_000;
 const RASTER_MIMES: Record<string, string> = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
@@ -28,8 +31,6 @@ export interface PptxStats {
   tables: number;
   tableCards: number;
   notesCards: number;
-  clozeCount: number;
-  reverseCards: number;
   skippedAgenda: number;
 }
 
@@ -37,13 +38,13 @@ export interface PptxImportOptions {
   fallbackTitle?: string;
   onProgress?: (progress: PptxProgress) => void;
   signal?: AbortSignal;
-  /** Limit data URLs in the saved markdown. The owner vault accepts at most 600 KB of markdown. */
-  maxMarkdownChars?: number;
+  /** Most characters the deck may take, pictures included. A synced deck can hold 600 KB. */
+  maxChars?: number;
 }
 
 export interface PptxConversion {
   title: string;
-  markdown: string;
+  cards: DeckCard[];
   stats: PptxStats;
 }
 
@@ -56,9 +57,14 @@ type SlideShape = TextShape | TableShape | PictureShape;
 interface Card {
   question: string;
   answer: string;
-  source: 'body' | 'table' | 'notes' | 'figure' | 'reverse';
+  source: 'body' | 'table' | 'notes' | 'figure';
+  /** The defined word on its own, for the front of the card. */
+  term?: string;
+  /** What the slide says about the term, without repeating it. */
+  meaning?: string;
+  /** A sentence with no question in it. All of a slide's go on one card under the slide's title. */
+  loose?: boolean;
   image?: { alt: string; url: string };
-  cloze?: { sentence: string; answer: string };
 }
 interface Relationship { target: string; type: string }
 interface ContentTypes { defaults: Map<string, string>; overrides: Map<string, string> }
@@ -274,26 +280,6 @@ function isNoise(value: string): boolean {
     || /^(?:logo|university logo|company logo|icon)\s*\d*$/i.test(line);
 }
 
-function clozeForDefinition(term: string, definition: string, verb?: 'is' | 'are'): Card['cloze'] | undefined {
-  const name = clean(term);
-  const detail = clean(definition).replace(/[.;]\s*$/, '');
-  if (name.length < 3 || name.length > 55 || name.split(/\s+/).length > 7
-    || detail.length < 18 || detail.length > 170 || isNoise(detail)
-    || normalizeKey(detail).startsWith(`${normalizeKey(name)} `)) return undefined;
-  const copula = verb ?? (/s$/i.test(name) && !/(?:sis|us|ss)$/i.test(name) ? 'are' : 'is');
-  const sentence = `${name} ${copula} ${detail}.`;
-  return sentence.length >= 30 && sentence.length <= 240 ? { sentence, answer: name } : undefined;
-}
-
-function reverseForDefinition(term: string, definition: string): Card | null {
-  const name = clean(term);
-  const detail = clean(definition).replace(/[.;]\s*$/, '');
-  if (name.length < 3 || name.length > 40 || name.split(/\s+/).length > 5
-    || detail.length < 14 || detail.length > 90 || detail.split(/\s+/).length > 15
-    || normalizeKey(detail).includes(normalizeKey(name)) || isNoise(detail)) return null;
-  return { question: `Which term means “${detail}”?`, answer: name, source: 'reverse' };
-}
-
 function subjectOf(fact: string): string | undefined {
   const colon = fact.match(/^([^:：]{2,65})\s*[:：]\s*.{5,}$/);
   if (colon && colon[1].split(/\s+/).length <= 8) return clean(colon[1]);
@@ -312,14 +298,15 @@ function questionForFact(value: string, topic: string, source: Card['source'] = 
   if (colon && colon[1].split(/\s+/).length <= 8 && !/^(?:figure|fig\.?|diagram|image|example|exam tip)$/i.test(colon[1])) {
     const name = clean(colon[1]);
     const detail = clean(colon[2]);
-    return { question: `What is ${name}?`, answer: detail, source, cloze: clozeForDefinition(name, detail) };
+    return { question: `What is ${name}?`, answer: detail, source, term: name };
   }
   const definition = fact.match(/^(.{2,75}?)\s+(is|are|means|refers to|describes|represents|consists of|is defined as)\s+(.{5,})$/i);
   if (definition && definition[1].split(/\s+/).length <= 8 && !/^(?:it|this|that|they|these|those)$/i.test(definition[1])) {
     const name = clean(definition[1]);
     return {
       question: `What ${definition[2].toLowerCase() === 'are' ? 'are' : 'is'} ${name}?`,
-      answer: fact, source, cloze: clozeForDefinition(name, clean(definition[3]), definition[2].toLowerCase() === 'are' ? 'are' : 'is'),
+      answer: fact, source, term: name,
+      meaning: /^(?:is|are|means|refers to|is defined as)$/i.test(definition[2]) ? clean(definition[3]) : `${definition[2].toLowerCase()} ${clean(definition[3])}`,
     };
   }
   const action = fact.match(/^(.{2,65}?)\s+(absorbs|activates|binds|carries|catalyzes|causes|codes|contains|controls|converts|creates|determines|drives|enables|encodes|forms|generates|includes|increases|inhibits|maintains|measures|produces|protects|provides|reduces|regulates|releases|requires|separates|sends|stores|transfers|transmits|uses)\s+(.{3,})$/i);
@@ -334,7 +321,7 @@ function questionForFact(value: string, topic: string, source: Card['source'] = 
   }
   if (fact.split(/\s+/).length < 5 || fact.length < 24) return null;
   const lead = fact.split(/\s+/).slice(0, 3).join(' ');
-  return { question: `In ${topic}, what is the point about “${lead}”?`, answer: fact, source };
+  return { question: `In ${topic}, what is the point about “${lead}”?`, answer: fact, source, loose: true };
 }
 
 function splitFacts(value: string): string[] {
@@ -391,9 +378,7 @@ function cardsFromParagraphs(lines: Paragraph[], topic: string, source: 'body' |
     if (value.length <= 65 && !/[.!?;:]$/.test(value) && following
       && following.level > lines[index].level && following.text.length >= 16 && !isNoise(following.text)) {
       const detail = clean(following.text);
-      cards.push({ question: `What is ${value}?`, answer: detail, source, cloze: clozeForDefinition(value, detail) });
-      const reverse = reverseForDefinition(value, detail);
-      if (reverse) cards.push(reverse);
+      cards.push({ question: `What is ${value}?`, answer: detail, source, term: value });
       index++;
       continue;
     }
@@ -402,7 +387,7 @@ function cardsFromParagraphs(lines: Paragraph[], topic: string, source: 'body' |
       for (const clause of splitFacts(clean(tip[1]))) {
         if (isNoise(clause) || clause.length < 18) continue;
         const factCard = questionForFact(clause, topic, source);
-        cards.push(factCard && !/^In .+, what is the point about /.test(factCard.question)
+        cards.push(factCard && !factCard.loose
           ? factCard : { question: `What should you remember about ${topic.replace(/[?!.]+$/, '')}?`, answer: clause, source });
       }
       continue;
@@ -424,13 +409,7 @@ function cardsFromParagraphs(lines: Paragraph[], topic: string, source: 'body' |
       if (!card) continue;
       cards.push(card);
       const name = subjectOf(clause);
-      if (name) {
-        subject = name;
-        if (/^What is /.test(card.question)) {
-          const reverse = reverseForDefinition(name, card.answer);
-          if (reverse && /^([^:：]+)[:：]/.test(clause)) cards.push(reverse);
-        }
-      }
+      if (name) subject = name;
     }
   }
   return cards;
@@ -465,10 +444,7 @@ function cardsFromTable(rows: string[][], topic: string): Card[] {
       }
     } else {
       const detail = values[0].value;
-      const card: Card = { question: `What is ${key}?`, answer: detail, source: 'table', cloze: clozeForDefinition(key, detail) };
-      cards.push(card);
-      const reverse = reverseForDefinition(key, detail);
-      if (reverse) cards.push(reverse);
+      cards.push({ question: `What is ${key}?`, answer: detail, source: 'table', term: key });
     }
   }
   return cards;
@@ -526,16 +502,12 @@ function answerWithoutRepeatedTerm(card: Card): string {
 function addUnique(cards: Card[], candidate: Card): boolean {
   const question = clean(candidate.question).replace(/\?*$/, '?');
   const answer = clean(candidate.answer);
-  if (!question || (answer.length < 4 && !(candidate.source === 'reverse' && answer.length >= 2)) || isNoise(answer)) return false;
+  if (!question || answer.length < 4 || isNoise(answer)) return false;
   if (cards.some((existing) => nearDuplicate(existing.question, question)
     && nearDuplicate(answerWithoutRepeatedTerm(existing), answerWithoutRepeatedTerm({ ...candidate, question, answer }))
     && ((!existing.image && !candidate.image) || existing.image?.url === candidate.image?.url))) return false;
   cards.push({ ...candidate, question, answer });
   return true;
-}
-
-function escapeMarkdown(value: string): string {
-  return value.replace(/[\[\]\\`*_!]/g, '\\$&').replace(/\s+/g, ' ').trim();
 }
 
 function isAgenda(title: string, body: string[]): boolean {
@@ -616,31 +588,29 @@ async function compressedDataUrl(bytes: Uint8Array, mime: string, maxChars: numb
   return null;
 }
 
-/** Read slide content and build study markdown without uploading the presentation. */
-export async function pptxToMarkdown(file: File | ArrayBuffer, options: PptxImportOptions = {}): Promise<PptxConversion> {
+/** Makes cards from a presentation without uploading it. */
+export async function cardsFromSlides(file: File | ArrayBuffer, options: PptxImportOptions = {}): Promise<PptxConversion> {
   const bytes = file instanceof ArrayBuffer ? file : await file.arrayBuffer();
-  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('The PPTX is over the 40 MB import limit.');
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('That presentation is over 40 MB. Remove some pictures and try again.');
   let zip: JSZip;
   try { zip = await JSZip.loadAsync(bytes); }
-  catch { throw new Error('This file is not a readable PPTX presentation.'); }
+  catch { throw new Error('That PowerPoint file could not be read. Save it again as .pptx and try once more.'); }
   const paths = await slidePaths(zip);
-  if (!paths.length) throw new Error('No slides were found in this PPTX.');
+  if (!paths.length) throw new Error('No slides were found in that file.');
   const mediaTypes = await contentTypes(zip);
 
-  const fallback = clean(options.fallbackTitle?.replace(/\.pptx$/i, '').replace(/[_-]+/g, ' ') ?? '') || 'Imported presentation';
+  const fallback = clean(options.fallbackTitle?.replace(/\.pptx$/i, '').replace(/[_-]+/g, ' ') ?? '') || 'Slides';
   const stats: PptxStats = {
     slides: paths.length, skippedSlides: 0, cards: 0, figures: 0, skippedFigures: 0,
-    notes: 0, tables: 0, tableCards: 0, notesCards: 0, clozeCount: 0,
-    reverseCards: 0, skippedAgenda: 0,
+    notes: 0, tables: 0, tableCards: 0, notesCards: 0, skippedAgenda: 0,
   };
-  const sections: string[] = [];
+  const deck: DeckCard[] = [];
   const allCards: Card[] = [];
-  const seenClozes = new Set<string>();
   let deckTitle = fallback;
   let titleChosen = false;
   let parentTopic = '';
   let usedImageChars = 0;
-  const imageBudget = Math.min(Math.max(0, (options.maxMarkdownChars ?? 1_800_000) - 50_000), 1_500_000);
+  const imageBudget = Math.min(Math.max(0, (options.maxChars ?? 1_800_000) - 50_000), 1_500_000);
 
   for (let index = 0; index < paths.length; index++) {
     if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -711,7 +681,7 @@ export async function pptxToMarkdown(file: File | ArrayBuffer, options: PptxImpo
     }
 
     const topic = heading || parentTopic || `Slide ${index + 1}`;
-    const section = parentTopic && heading && parentTopic !== heading ? `${parentTopic} — ${heading}` : topic;
+    const section = parentTopic && heading && parentTopic !== heading ? `${parentTopic}: ${heading}` : topic;
     const slideCards: Card[] = [];
     const usedCaptions = new Set<TextShape>();
     const usedFigureNotes = new Set<Paragraph>();
@@ -727,7 +697,7 @@ export async function pptxToMarkdown(file: File | ArrayBuffer, options: PptxImpo
       if (note) usedFigureNotes.add(note);
       const noteCaption = clean(note?.text ?? '');
       const label = clean(caption || noteCaption || picture.alt);
-      const description = [caption, noteCaption, picture.alt].filter((part, i, all) => part && all.indexOf(part) === i).join(' — ');
+      const description = [caption, noteCaption, picture.alt].filter((part, i, all) => part && all.indexOf(part) === i).join('. ');
       if (!label || isNoise(label) || label.length < 12 || description.length < 12) continue;
       const relationship = rels.get(picture.relId);
       const mediaPath = relationship?.type.endsWith('/image') ? relationship.target : null;
@@ -768,35 +738,27 @@ export async function pptxToMarkdown(file: File | ArrayBuffer, options: PptxImpo
         uniqueForSection.push(card);
         if (card.source === 'table') stats.tableCards++;
         if (card.source === 'notes') stats.notesCards++;
-        if (card.source === 'reverse') stats.reverseCards++;
       }
     }
     if (uniqueForSection.length) {
-      sections.push(`## ${escapeMarkdown(section)}`);
+      const loose = uniqueForSection.filter((card) => card.loose).slice(0, MAX_LOOSE);
+      if (loose.length) deck.push({ front: topic, back: loose.map((card) => card.answer).join('\n'), section });
       for (const card of uniqueForSection) {
-        sections.push(`Q: ${escapeMarkdown(card.question)}`);
-        sections.push(`A: ${escapeMarkdown(card.answer)}${card.image ? ` ![${clean(card.image.alt).replace(/[\[\]]/g, '')}](${card.image.url})` : ''}`);
-        if (card.cloze && stats.clozeCount < 60) {
-          const clozeKey = normalizeKey(card.cloze.sentence);
-          if (!seenClozes.has(clozeKey)) {
-            seenClozes.add(clozeKey);
-            const marked = card.cloze.sentence.replace(card.cloze.answer, `{{${card.cloze.answer}}}`);
-            sections.push('');
-            sections.push(`Cloze: ${escapeMarkdown(marked)}`);
-            stats.clozeCount++;
-          }
-        }
-        sections.push('');
+        if (card.loose) continue;
+        deck.push({
+          front: card.term ?? card.question,
+          back: card.meaning ?? card.answer,
+          section,
+          images: card.image ? [{ alt: card.image.alt, src: card.image.url }] : undefined,
+        });
       }
     } else stats.skippedSlides++;
     options.onProgress?.({ slide: index + 1, slides: paths.length });
   }
 
-  stats.cards = allCards.length;
-  if (!stats.cards) throw new Error('No study cards could be made from this presentation.');
-  const markdown = [`# ${escapeMarkdown(deckTitle)}`, '', ...sections].join('\n').trim() + '\n';
-  if (new TextEncoder().encode(markdown).byteLength > (options.maxMarkdownChars ?? 1_800_000)) {
-    throw new Error('The converted deck is too large to save. Try a smaller presentation.');
-  }
-  return { title: deckTitle, markdown, stats };
+  stats.cards = deck.length;
+  if (!stats.cards) throw new Error('No cards could be made from those slides. Definitions, short facts and tables work best.');
+  const size = deck.reduce((sum, card) => sum + card.front.length + card.back.length + (card.images ?? []).reduce((all, image) => all + image.src.length, 0), 0);
+  if (size > (options.maxChars ?? 1_800_000)) throw new Error('There is too much in that presentation for one deck. Split it into smaller files.');
+  return { title: deckTitle, cards: deck, stats };
 }

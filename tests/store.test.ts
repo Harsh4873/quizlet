@@ -3,23 +3,25 @@ import {
   createSet,
   defaultData,
   deleteSet,
-  exportSetJson,
+  exportBackup,
   getProgress,
   hasAccountData,
+  knownCount,
+  lastStudied,
+  learningIds,
+  libraryUnreadable,
   loadAccountData,
   loadData,
   loadOrAdoptOwnerVaultData,
-  masteryPercent,
   memoryStorage,
   nextDataTimestamp,
-  parseSetExport,
-  recordAnswer,
   readActiveAccountId,
+  readBackup,
+  recordAnswer,
   saveAccountData,
   saveData,
   toggleStar,
   upsertSet,
-  weakCardIds,
   withProgress,
   writeActiveAccountId,
 } from '../src/lib/store';
@@ -52,11 +54,32 @@ describe('persistence round-trip', () => {
     expect(loaded.progress[set.id].cards.card1.seen).toBe(1);
   });
 
+  it('leaves the papers Paper reader keeps on the same site alone, and borrows only its theme', () => {
+    const storage = memoryStorage();
+    const papers = JSON.stringify({ version: 1, sets: [{ id: 'paper-1', title: 'P', markdown: '# P' }], theme: 'dark' });
+    storage.setItem('recall.data.v1', papers);
+    const opened = loadData(storage);
+    expect(opened.sets).toEqual([]);
+    expect(opened.theme).toBe('dark');
+    expect(saveData(upsertSet(opened, createSet('Mine', '# Mine', 5)), storage)).toBe(true);
+    expect(storage.getItem('recall.data.v1')).toBe(papers);
+    expect(loadData(storage).sets).toHaveLength(1);
+  });
+
+  it('says when the browser refuses to store a deck', () => {
+    const storage = memoryStorage();
+    storage.setItem = () => {
+      throw new DOMException('full', 'QuotaExceededError');
+    };
+    expect(saveData(defaultData(), storage)).toBe(false);
+  });
+
   it('survives corrupt storage payloads', () => {
     const storage = memoryStorage();
-    storage.setItem('recall.data.v1', '{not json');
+    storage.setItem('flashcards.data.v1', '{not json');
     expect(loadData(storage)).toEqual(defaultData());
-    storage.setItem('recall.data.v1', JSON.stringify({ version: 9, sets: [{ bogus: true }], theme: 'neon' }));
+    expect(libraryUnreadable(null, storage)).toBe(true);
+    storage.setItem('flashcards.data.v1', JSON.stringify({ version: 9, sets: [{ bogus: true }], theme: 'neon' }));
     const loaded = loadData(storage);
     expect(loaded.sets).toEqual([]);
     expect(loaded.theme).toBe('auto');
@@ -170,14 +193,15 @@ describe('mastery ladder', () => {
     expect(progress.cards.c.wrong).toBe(1);
   });
 
-  it('computes mastery percent and weak cards', () => {
+  it('counts a card as known when its last answer was right', () => {
     let progress = getProgress(defaultData(), 'set');
     progress = recordAnswer(progress, 'a', true, 1);
-    progress = recordAnswer(progress, 'a', true, 2); // a mastered (3)
-    progress = recordAnswer(progress, 'b', false, 3); // b learning (1)
-    expect(masteryPercent(progress, ['a', 'b'])).toBe(Math.round((4 / 6) * 100));
-    expect([...weakCardIds(progress, ['a', 'b', 'c'])]).toEqual(['b', 'c']);
-    expect(masteryPercent(progress, [])).toBe(0);
+    progress = recordAnswer(progress, 'b', false, 3);
+    expect(knownCount(progress, ['a', 'b', 'c'])).toBe(1);
+    expect([...learningIds(progress, ['a', 'b', 'c'])]).toEqual(['b', 'c']);
+    expect(knownCount(recordAnswer(progress, 'a', false, 4), ['a'])).toBe(0);
+    expect(lastStudied(progress)).toBe(3);
+    expect(lastStudied(undefined)).toBe(0);
   });
 
   it('toggles stars without touching answer stats, stamping last-touched', () => {
@@ -192,7 +216,7 @@ describe('mastery ladder', () => {
 });
 
 describe('set management and export', () => {
-  it('upserts, deletes, and round-trips exports', () => {
+  it('upserts, deletes, and brings decks back from a backup', () => {
     let data = defaultData();
     const set = createSet('Chem', '# Chem', 5);
     data = upsertSet(data, set);
@@ -200,17 +224,21 @@ describe('set management and export', () => {
     expect(data.sets).toHaveLength(1);
     expect(data.sets[0].title).toBe('Chemistry');
 
-    const json = exportSetJson(data.sets[0]);
-    const imported = parseSetExport(json);
-    expect(imported.title).toBe('Chemistry');
-    expect(imported.markdown).toBe('# Chem');
-    expect(() => parseSetExport('{"format":"other"}')).toThrow();
-
     data = withProgress(data, set.id, recordAnswer(getProgress(data, set.id), 'c', true, 6));
+    const [restored] = readBackup(exportBackup(data, data.sets, 10));
+    expect(restored).toMatchObject({ title: 'Chemistry', markdown: '# Chem' });
+    expect(restored.progress.cards.c.box).toBe(2);
+
     data = deleteSet(data, set.id, 7);
     expect(data.sets).toHaveLength(0);
     expect(data.progress[set.id]).toBeUndefined();
     expect(data.tombstones[set.id]).toBe(7);
+  });
+
+  it('reads single decks saved by earlier versions and refuses other files', () => {
+    expect(readBackup(JSON.stringify({ format: 'recall-set', title: 'Old', markdown: 'Q: One?\nA: Yes.' }))[0].title).toBe('Old');
+    expect(() => readBackup('{"format":"other"}')).toThrow(/isn’t a backup/);
+    expect(() => readBackup('nope')).toThrow(/isn’t a backup/);
   });
 
   it('generates distinct ids for different content and times', () => {

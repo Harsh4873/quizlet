@@ -1,22 +1,26 @@
-import { useEffect, useRef, useState } from 'react';
-import { GraduationCap, Monitor, Moon, Sun } from 'lucide-react';
-import type { AppData, Mode, StudyMaterial, StudySet, SyncStatus, Theme } from './model';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
+import type { AppData, Mode, StudySet, SyncStatus, TermCard, Theme } from './model';
 import { MODES } from './model';
 import type { CloudEngine } from './lib/cloud';
+import { copyText } from './lib/clipboard';
+import { isExamSetId } from './lib/course-ids';
+import { deckCsv, deckMarkdown, isCardDeck, type DeckCard } from './lib/deck-text';
 import { extractStudyMaterial } from './lib/extract';
-import { parseMarkdown } from './lib/markdown';
-import { normalizeHtmlInMarkdown } from './lib/html-text';
+import { isPaperSetId, markExamImport, offlineLibraryWrite } from './lib/library-rules';
+import { MAX_LINK, packDeck } from './lib/share';
 import {
+  createSet,
   deleteSet,
-  exportSetJson,
+  exportBackup,
   getProgress,
-  defaultData,
+  libraryUnreadable,
   loadAccountData,
   loadData,
   loadOrAdoptOwnerVaultData,
   nextDataTimestamp,
-  parseSetExport,
   readActiveAccountId,
+  readBackup,
   recordAnswer,
   saveAccountData,
   saveData,
@@ -26,26 +30,14 @@ import {
   writeActiveAccountId,
 } from './lib/store';
 import { recordBestMatch } from './lib/sync-core';
-import { EXAM_SET_ID, EXAM_SET_TITLE, EXAM_DECKS, isExamSetId } from './lib/sample';
-import {
-  clearSetTombstone,
-  ensureQuizletLibrary,
-  libraryAfterRejectedAccount,
-  libraryOnOpen,
-  markExamImport,
-  offlineLibraryWrite,
-} from './lib/quizlet-library';
-import {
-  OWNER_BASIL_CS_STATS_ID,
-  OWNER_BASIL_CS_STATS_TITLE,
-  createOwnerBasilCsStatsSet,
-} from './lib/owner-set';
-import { Library, type ImportItem } from './components/Library';
-import { CardsHome } from './components/CardsHome';
-import { SetShell } from './components/SetShell';
+import { DeckEditor, TextEditor } from './components/DeckEditor';
+import { DeckPage } from './components/DeckPage';
+import { Home } from './components/Home';
+import { NewDeck } from './components/NewDeck';
+import { SharedDeck } from './components/SharedDeck';
 import { SyncMenu } from './components/SyncMenu';
-import { isPaperSet } from './lib/paper-set';
 
+const APP_NAME = 'Flashcards';
 const SYNC_FLAG_KEY = 'recall.sync.on';
 
 function syncFlag(): boolean {
@@ -67,22 +59,25 @@ function setSyncFlag(on: boolean) {
 
 type Route =
   | { view: 'home' }
-  | { view: 'cards' }
-  | { view: 'set'; setId: string; mode: Mode; card: number };
+  | { view: 'new' }
+  | { view: 'type-cards' }
+  | { view: 'add'; packed: string }
+  | { view: 'edit'; id: string }
+  | { view: 'deck'; id: string; mode: Mode; card?: number };
+
+/** Names used in links from earlier versions. */
+const OLD_MODES: Record<string, Mode> = { blanks: 'type', notes: 'list' };
 
 function parseHash(): Route {
   const parts = window.location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (parts[0] === 'set' && parts[1]) {
-    const mode = (MODES as readonly string[]).includes(parts[2]) ? (parts[2] as Mode) : 'cards';
-    const card = Number(parts[3]);
-    return {
-      view: 'set',
-      setId: parts[1],
-      mode,
-      card: Number.isFinite(card) ? card : 0,
-    };
+    const mode = OLD_MODES[parts[2]] ?? ((MODES as readonly string[]).includes(parts[2]) ? (parts[2] as Mode) : 'cards');
+    const card = parts[3] === undefined ? NaN : Number(parts[3]);
+    return { view: 'deck', id: parts[1], mode, card: Number.isInteger(card) && card >= 0 ? card : undefined };
   }
-  if (parts[0] === 'cards') return { view: 'cards' };
+  if (parts[0] === 'edit' && parts[1]) return { view: 'edit', id: parts[1] };
+  if (parts[0] === 'add' && parts[1]) return { view: 'add', packed: parts[1] };
+  if (parts[0] === 'new') return { view: parts[1] === 'cards' ? 'type-cards' : 'new' };
   return { view: 'home' };
 }
 
@@ -90,64 +85,49 @@ function navigate(hash: string) {
   window.location.hash = hash;
 }
 
-function openHome() {
-  navigate('/home');
+function saveFile(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
-function openCards() {
-  navigate('/cards');
-}
-
-function openSetCards(setId: string, index = 0) {
-  navigate(`/set/${setId}/cards/${index}`);
-}
+const THEMES: Record<Theme, string> = { auto: 'same as your device', light: 'light', dark: 'dark' };
+const NO_SPACE = 'This browser has no space left for your decks, so the last change won’t be kept. Download a backup, then remove a deck with pictures.';
 
 export default function App() {
   const activeAccountRef = useRef<string | null>(readActiveAccountId());
-  const ownerReadyRef = useRef(false);
-  const [ownerReady, setOwnerReady] = useState(false);
-  const [data, setData] = useState<AppData>(() => libraryOnOpen(
-    activeAccountRef.current,
-    activeAccountRef.current ? loadAccountData(activeAccountRef.current) : loadData(),
-  ));
+  /** Stored decks that can't be read are never written over. */
+  const lockedRef = useRef(libraryUnreadable(activeAccountRef.current));
+  /** Tidies the owner's library once he is signed in. */
+  const curateRef = useRef<((data: AppData) => AppData) | null>(null);
+  const [data, setData] = useState<AppData>(() => (activeAccountRef.current ? loadAccountData(activeAccountRef.current) : loadData()));
   const dataRef = useRef(data);
   dataRef.current = data;
   const [route, setRoute] = useState<Route>(parseHash);
+  const [draft, setDraft] = useState<{ title: string; cards: DeckCard[] }>({ title: '', cards: [] });
   const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(lockedRef.current ? 'Your saved decks couldn’t be read, so nothing new will be saved over them. Restore a backup in another browser, or clear this site’s data to start fresh.' : null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({ state: 'off' });
-  const syncStatusRef = useRef(syncStatus);
-  syncStatusRef.current = syncStatus;
   const cloudRef = useRef<CloudEngine | null>(null);
 
   const bootCloud = async (): Promise<CloudEngine> => {
-    const { startCloud } = await import('./lib/cloud');
+    const [{ startCloud }, { ensureQuizletLibrary }] = await Promise.all([import('./lib/cloud'), import('./lib/quizlet-library')]);
     const engine = startCloud({
-      onStatus: (status) => {
-        syncStatusRef.current = status;
-        setSyncStatus(status);
-      },
+      onStatus: setSyncStatus,
       onAccount: (vaultId, legacyUid) => {
-        const previousUid = activeAccountRef.current;
-        ownerReadyRef.current = true;
-        setOwnerReady(true);
-
-        if (previousUid === vaultId) {
+        const previous = activeAccountRef.current;
+        curateRef.current = ensureQuizletLibrary;
+        if (previous === vaultId) {
           const next = ensureQuizletLibrary(dataRef.current);
           dataRef.current = next;
           setData(next);
           return next;
         }
-
-        if (previousUid) {
-          saveAccountData(previousUid, dataRef.current);
-        }
-
-        const next = ensureQuizletLibrary(loadOrAdoptOwnerVaultData(
-          vaultId,
-          legacyUid,
-          previousUid,
-          dataRef.current,
-        ));
+        if (previous) saveAccountData(previous, dataRef.current);
+        const next = ensureQuizletLibrary(loadOrAdoptOwnerVaultData(vaultId, legacyUid, previous, dataRef.current));
         activeAccountRef.current = vaultId;
         writeActiveAccountId(vaultId);
         dataRef.current = next;
@@ -166,64 +146,53 @@ export default function App() {
 
   const enableSync = async () => {
     setSyncFlag(true);
-    const engine = await bootCloud();
-    await engine.signIn();
+    await (await bootCloud()).signIn();
   };
 
   const switchSyncAccount = async () => {
     setSyncFlag(true);
-    const engine = await bootCloud();
-    await engine.switchAccount();
+    await (await bootCloud()).switchAccount();
   };
 
   const disableSync = async () => {
     const accountId = activeAccountRef.current;
-    const current = dataRef.current;
-    if (offlineLibraryWrite(accountId, current) === 'account' && accountId) {
-      saveAccountData(accountId, current);
-    }
-    ownerReadyRef.current = false;
-    setOwnerReady(false);
+    if (accountId && offlineLibraryWrite(accountId, dataRef.current) === 'account') saveAccountData(accountId, dataRef.current);
+    curateRef.current = null;
     setSyncFlag(false);
-    syncStatusRef.current = { state: 'off' };
     setSyncStatus({ state: 'off' });
     await cloudRef.current?.signOut();
   };
 
   useEffect(() => {
-    const onHash = () => setRoute(parseHash());
+    const onHash = () => {
+      setRoute(parseHash());
+      window.scrollTo(0, 0);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  // Somebody else's Google account: put the owner's decks away and go back to the ones made in this browser.
   useEffect(() => {
-    if (syncStatus.wrongAccount) {
-      ownerReadyRef.current = false;
-      setOwnerReady(false);
-      setData((current) => {
-        const cleared = libraryAfterRejectedAccount(current);
-        return cleared.sets.length === current.sets.length && current.sets.length === 0 ? current : cleared;
-      });
-    }
+    if (!syncStatus.wrongAccount) return;
+    curateRef.current = null;
+    if (!activeAccountRef.current) return;
+    activeAccountRef.current = null;
+    setData(loadData());
   }, [syncStatus.wrongAccount]);
 
   useEffect(() => {
-    if (!ownerReadyRef.current) {
-      const accountId = activeAccountRef.current;
-      const write = offlineLibraryWrite(accountId, data);
-      if (write === 'theme-only') saveData({ ...defaultData(), theme: data.theme });
-      else if (write === 'account' && accountId) saveAccountData(accountId, data);
-      return;
-    }
-    const uid = activeAccountRef.current;
-    const curated = ensureQuizletLibrary(data);
+    if (lockedRef.current) return;
+    const accountId = activeAccountRef.current;
+    const curated = curateRef.current ? curateRef.current(data) : data;
     if (curated !== data) {
       setData(curated);
       return;
     }
-    if (uid) saveAccountData(uid, curated);
-    else saveData(curated);
-    cloudRef.current?.push(curated);
+    const target = curateRef.current && accountId ? 'account' : offlineLibraryWrite(accountId, data);
+    const saved = target === 'skip' || (target === 'account' && accountId ? saveAccountData(accountId, data) : saveData(data));
+    setWarning(saved ? null : NO_SPACE);
+    if (curateRef.current) cloudRef.current?.push(data);
   }, [data]);
 
   useEffect(() => {
@@ -234,300 +203,203 @@ export default function App() {
 
   useEffect(() => {
     if (!notice) return;
-    const id = setTimeout(() => setNotice(null), 4000);
+    const id = setTimeout(() => setNotice(null), 6000);
     return () => clearTimeout(id);
   }, [notice]);
 
-  const materialCache = useRef(new Map<string, StudyMaterial>());
-  const materialFor = (set: StudySet): StudyMaterial => {
-    const key = `${set.id}:${set.updatedAt}`;
-    let material = materialCache.current.get(key);
-    if (!material) {
-      material = extractStudyMaterial(set.markdown);
-      materialCache.current.set(key, material);
-      if (materialCache.current.size > 50) {
-        const first = materialCache.current.keys().next().value;
-        if (first) materialCache.current.delete(first);
-      }
+  const cardCache = useRef(new Map<string, TermCard[]>());
+  const cardsOf = (deck: StudySet): TermCard[] => {
+    const key = `${deck.id}:${deck.updatedAt}`;
+    let cards = cardCache.current.get(key);
+    if (!cards) {
+      cards = extractStudyMaterial(deck.markdown).terms;
+      cardCache.current.set(key, cards);
     }
-    return material;
+    return cards;
   };
 
-  const importItems = (items: ImportItem[]) => {
-    if (!ownerReadyRef.current) {
-      setNotice('Sign in with Sync before adding cards.');
-      return;
-    }
-    const errors: string[] = [];
-    let next = dataRef.current;
-    let importedId: string | null = null;
-    let importedTitle = EXAM_SET_TITLE;
-    let importedSummary = '';
-    let batchNote = '';
-    for (const item of items) {
-      if (item.note) batchNote = item.note;
-      if (item.error) {
-        errors.push(item.error);
-        continue;
-      }
-      try {
-        let markdown = item.markdown ?? '';
-        let title = item.title;
-        if (item.json !== undefined) {
-          const parsed = parseSetExport(item.json);
-          markdown = parsed.markdown;
-          title = parsed.title;
-        }
-        if (!markdown.trim()) {
-          errors.push('Nothing to import. The file was empty.');
-          continue;
-        }
-        markdown = normalizeHtmlInMarkdown(markdown);
-        const docTitle = parseMarkdown(markdown).title;
-        const targetId = item.setId === OWNER_BASIL_CS_STATS_ID ? OWNER_BASIL_CS_STATS_ID
-          : item.setId && isExamSetId(item.setId) ? item.setId : EXAM_SET_ID;
-        if (targetId === OWNER_BASIL_CS_STATS_ID
-          && syncStatusRef.current.state !== 'synced' && syncStatusRef.current.state !== 'syncing') {
-          errors.push('Turn on Sync with an owner-vault account before importing into Basil CS/stats.');
-          continue;
-        }
-        if (isExamSetId(targetId)) markdown = markExamImport(markdown);
-        const fallbackTitle = targetId === OWNER_BASIL_CS_STATS_ID ? OWNER_BASIL_CS_STATS_TITLE
-          : EXAM_DECKS.find((deck) => deck.id === targetId)?.title ?? EXAM_SET_TITLE;
-        const stamp = nextDataTimestamp(next);
-        const existing = next.sets.find((set) => set.id === targetId);
-        const set: StudySet = {
-          id: targetId,
-          title: (title || docTitle || fallbackTitle).trim() || fallbackTitle,
-          markdown,
-          createdAt: existing?.createdAt ?? stamp,
-          updatedAt: stamp,
-        };
-        next = clearSetTombstone(upsertSet(next, set), targetId);
-        importedId = targetId;
-        importedTitle = set.title;
-        importedSummary = item.summary ?? '';
-      } catch {
-        errors.push(item.title ? `“${item.title}” is not a valid export.` : 'That JSON is not a valid export.');
-      }
-    }
-    const curated = ensureQuizletLibrary(next);
-    dataRef.current = curated;
-    setData(curated);
-    const savedLabel = importedTitle;
-    const summary = importedSummary ? ` ${importedSummary}.` : '';
-    let notice = '';
-    if (errors.length > 0 && importedId) notice = `${errors[0]} ${savedLabel} was still updated.${summary}`;
-    else if (errors.length > 0) notice = errors[0];
-    else if (importedId) notice = `Updated ${savedLabel}.${summary}`;
-    if (notice && batchNote) {
-      const base = /[.!?]$/.test(notice.trim()) ? notice.trim() : `${notice.trim()}.`;
-      notice = `${base} ${batchNote}.`;
-    }
-    if (notice) setNotice(notice);
-    if (importedId) {
-      if (importedId === EXAM_SET_ID) openCards();
-      else openSetCards(importedId);
-    }
-  };
-
-  const addOwnerBasilSet = () => {
-    const existing = data.sets.find((set) => set.id === OWNER_BASIL_CS_STATS_ID);
-    if (existing) {
-      openSetCards(OWNER_BASIL_CS_STATS_ID);
-      return;
-    }
-    const stamp = nextDataTimestamp(data);
-    const next = clearSetTombstone(upsertSet(data, createOwnerBasilCsStatsSet(stamp)), OWNER_BASIL_CS_STATS_ID);
-    setData(ensureQuizletLibrary(next));
-    setNotice('Private Basil set added. Paste markdown to fill it.');
-  };
-
-  const removeSet = (set: StudySet) => {
-    if (isExamSetId(set.id)) {
-      setNotice(`${set.title} cannot be removed.`);
-      return;
-    }
-    if (isPaperSet(set.id)) {
-      setNotice('Paper sets stay in Research.');
-      return;
-    }
-    if (!window.confirm(`Remove “${set.title}” and its progress? This also removes it from synced devices.`)) return;
-    setData((d) => ensureQuizletLibrary(deleteSet(d, set.id, nextDataTimestamp(d))));
-    openCards();
-  };
-
-  const exportSet = (set: StudySet) => {
-    const blob = new Blob([exportSetJson(set)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${set.title.replace(/[^\w\d-]+/g, '-').replace(/^-+|-+$/g, '') || 'quizlet-set'}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const answerFor = (setId: string) => (cardId: string, correct: boolean) => {
-    setData((d) => withProgress(
-      d,
-      setId,
-      recordAnswer(getProgress(d, setId), cardId, correct, nextDataTimestamp(d)),
-    ));
-  };
-
-  const starFor = (setId: string) => (cardId: string) => {
-    setData((d) => withProgress(
-      d,
-      setId,
-      toggleStar(getProgress(d, setId), cardId, nextDataTimestamp(d)),
-    ));
-  };
-
-  const bestTimeFor = (setId: string) => (ms: number) => {
-    setData((d) => withProgress(
-      d,
-      setId,
-      recordBestMatch(getProgress(d, setId), ms, nextDataTimestamp(d)),
-    ));
-  };
-
-  const saveMarkdown = (set: StudySet) => (markdown: string) => {
-    setData((d) => {
-      const current = d.sets.find((candidate) => candidate.id === set.id) ?? set;
-      const nextMarkdown = isExamSetId(current.id) ? markExamImport(markdown) : markdown;
-      return upsertSet(d, { ...current, markdown: nextMarkdown, updatedAt: nextDataTimestamp(d) });
-    });
-  };
-
-  const appendNote = (set: StudySet) => (note: string) => {
-    const heading = /(^|\n)## Added notes\s*(\n|$)/i.test(set.markdown) ? '' : '\n\n## Added notes';
-    const markdown = `${set.markdown.trimEnd()}${heading}\n\n${note.trim()}\n`;
-    setData((d) => {
-      const current = d.sets.find((candidate) => candidate.id === set.id) ?? set;
-      const nextMarkdown = isExamSetId(current.id) ? markExamImport(markdown) : markdown;
-      return upsertSet(d, { ...current, markdown: nextMarkdown, updatedAt: nextDataTimestamp(d) });
-    });
-    setNotice('Note added. Your study material has been refreshed.');
-  };
-
-  const cycleTheme = () => {
-    const order: Theme[] = ['auto', 'light', 'dark'];
-    setData((d) => ({ ...d, theme: order[(order.indexOf(d.theme) + 1) % order.length] }));
-  };
-
-  const flashcardSets = data.sets
-    .filter((set) => !isPaperSet(set.id))
-    .sort((a, b) => {
-      if (a.id === EXAM_SET_ID) return -1;
-      if (b.id === EXAM_SET_ID) return 1;
-      return a.title.localeCompare(b.title);
-    });
-  const activeSet = route.view === 'set' ? data.sets.find((s) => s.id === route.setId) : undefined;
-  const allowOwnerSets =
-    syncStatus.state === 'synced'
-    || syncStatus.state === 'syncing';
+  const decks = useMemo(() => data.sets.filter((set) => !isPaperSetId(set.id)), [data.sets]);
+  const activeId = route.view === 'deck' || route.view === 'edit' ? route.id : null;
+  const active = activeId ? decks.find((deck) => deck.id === activeId) : undefined;
 
   useEffect(() => {
-    if (route.view === 'set' && !activeSet) openCards();
-  }, [route, activeSet]);
+    if (activeId && !active) navigate('/');
+  }, [activeId, active]);
+
+  useEffect(() => {
+    document.title = active ? `${active.title} - ${APP_NAME}` : APP_NAME;
+  }, [active]);
+
+  const addDeck = (title: string, cards: DeckCard[]) => {
+    const deck = createSet(title, deckMarkdown(title, cards), nextDataTimestamp(dataRef.current));
+    setData((d) => upsertSet(d, deck));
+    navigate(`/set/${deck.id}/cards`);
+  };
+
+  const updateDeck = (deck: StudySet, changes: Partial<StudySet>) => {
+    setData((d) => upsertSet(d, { ...(d.sets.find((set) => set.id === deck.id) ?? deck), ...changes, updatedAt: nextDataTimestamp(d) }));
+    navigate(`/set/${deck.id}/cards`);
+  };
+
+  const removeDeck = (deck: StudySet) => {
+    const synced = syncStatus.state !== 'off' && syncStatus.state !== 'error';
+    if (!window.confirm(`Remove “${deck.title}”${synced ? ' from all your devices' : ''}? This can’t be undone.`)) return;
+    setData((d) => deleteSet(d, deck.id, nextDataTimestamp(d)));
+    navigate('/');
+  };
+
+  const shareDeck = async (deck: StudySet) => {
+    const cards = cardsOf(deck);
+    if (cards.length === 0) return setNotice('Add a card before sharing this deck.');
+    let link: string;
+    try {
+      link = `${window.location.origin}${import.meta.env.BASE_URL}#/add/${await packDeck(deck.title, cards)}`;
+    } catch {
+      return setNotice('This browser can’t make share links. Download the deck and send the file instead.');
+    }
+    if (link.length > MAX_LINK) return setNotice('This deck is too long to fit in a link. Download it and send the file instead.');
+    const pictures = cards.some((card) => card.images?.length || card.figure) ? ' Pictures aren’t included.' : '';
+    if (await copyText(link)) setNotice(`Link copied. Whoever opens it can add this deck to their own.${pictures}`);
+    else window.prompt('Copy this link:', link);
+  };
+
+  const downloadDeck = (deck: StudySet) => {
+    saveFile(`${deck.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'deck'}.csv`, `\uFEFF${deckCsv(cardsOf(deck))}`, 'text/csv');
+  };
+
+  const downloadBackup = () => {
+    const now = new Date();
+    const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    saveFile(`flashcards-${day}.json`, exportBackup(data, decks, now.getTime()), 'application/json');
+  };
+
+  const restoreBackup = async (file: File) => {
+    try {
+      const backup = readBackup(await file.text());
+      const have = new Set(decks.map((deck) => `${deck.title}\n${deck.markdown}`));
+      const added = backup.filter((deck) => !have.has(`${deck.title}\n${deck.markdown}`));
+      setData((d) => added.reduce((all, deck) => {
+        const set = createSet(deck.title, deck.markdown, nextDataTimestamp(all));
+        return withProgress(upsertSet(all, set), set.id, deck.progress);
+      }, d));
+      const skipped = backup.length - added.length;
+      setNotice(`Added ${added.length} ${added.length === 1 ? 'deck' : 'decks'}.${skipped > 0 ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already here.` : ''}`);
+    } catch (error) {
+      setNotice((error as Error)?.message || 'That file could not be read.');
+    }
+  };
 
   const themeIcon = data.theme === 'light' ? <Sun size={16} aria-hidden /> : data.theme === 'dark' ? <Moon size={16} aria-hidden /> : <Monitor size={16} aria-hidden />;
 
+  const page = () => {
+    if (route.view === 'add') return <SharedDeck packed={route.packed} onAdd={addDeck} onCancel={() => navigate('/')} />;
+    if (route.view === 'type-cards') {
+      return <DeckEditor heading="New deck" title={draft.title} cards={draft.cards} onSave={addDeck} onCancel={() => navigate('/')} />;
+    }
+    if (route.view === 'edit' && active) {
+      if (!isCardDeck(active.markdown)) {
+        return (
+          <TextEditor
+            key={active.id}
+            title={active.title}
+            markdown={active.markdown}
+            onSave={(markdown) => updateDeck(active, { markdown: isExamSetId(active.id) ? markExamImport(markdown) : markdown })}
+            onCancel={() => navigate(`/set/${active.id}/cards`)}
+          />
+        );
+      }
+      return (
+        <DeckEditor
+          key={active.id}
+          heading="Edit deck"
+          title={active.title}
+          cards={cardsOf(active).map(({ term, definition, section, images }) => ({ front: term, back: definition, section, images }))}
+          onSave={(title, cards) => updateDeck(active, { title, markdown: deckMarkdown(title, cards) })}
+          onCancel={() => navigate(`/set/${active.id}/cards`)}
+        />
+      );
+    }
+    if (route.view === 'deck' && active) {
+      const change = (step: (progress: ReturnType<typeof getProgress>, now: number) => ReturnType<typeof getProgress>) =>
+        setData((d) => withProgress(d, active.id, step(getProgress(d, active.id), nextDataTimestamp(d))));
+      return (
+        <DeckPage
+          key={active.id}
+          deck={active}
+          terms={cardsOf(active)}
+          progress={getProgress(data, active.id)}
+          mode={route.mode}
+          startIndex={route.card}
+          onMode={(mode, card) => navigate(`/set/${active.id}/${mode}${card === undefined ? '' : `/${card}`}`)}
+          onBack={() => navigate('/')}
+          onAnswer={(cardId, correct) => change((progress, now) => recordAnswer(progress, cardId, correct, now))}
+          onToggleStar={(cardId) => change((progress, now) => toggleStar(progress, cardId, now))}
+          onBestTime={(ms) => change((progress, now) => recordBestMatch(progress, ms, now))}
+          onEdit={() => navigate(`/edit/${active.id}`)}
+          onShare={() => void shareDeck(active)}
+          onDownload={() => downloadDeck(active)}
+          onRemove={() => removeDeck(active)}
+        />
+      );
+    }
+    const editDraft = (title: string, cards: DeckCard[]) => {
+      setDraft({ title, cards });
+      navigate('/new/cards');
+    };
+    if (decks.length === 0 || route.view === 'new') {
+      return <NewDeck first={decks.length === 0} onSave={addDeck} onEdit={editDraft} onCancel={decks.length > 0 ? () => navigate('/') : undefined} onRestore={decks.length === 0 ? (file) => void restoreBackup(file) : undefined} />;
+    }
+    return (
+      <Home
+        data={data}
+        decks={decks}
+        cardsOf={cardsOf}
+        onOpen={(deck) => navigate(`/set/${deck.id}/cards`)}
+        onNew={() => navigate('/new')}
+        onEdit={(deck) => navigate(`/edit/${deck.id}`)}
+        onShare={(deck) => void shareDeck(deck)}
+        onDownload={downloadDeck}
+        onRemove={removeDeck}
+        onBackup={downloadBackup}
+        onRestore={(file) => void restoreBackup(file)}
+      />
+    );
+  };
+
   return (
-    <div className="app-shell">
-      <header className="app-header">
-        <div className="header-inner">
-          <button type="button" className="brand" onClick={openHome}>
-            <span className="brand-badge">
-              <GraduationCap size={18} aria-hidden />
-            </span>
-            Quizlet
+    <div className="app">
+      <header className="top">
+        <a className="brand" href="#/">
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" width="26" height="26" /> {APP_NAME}
+        </a>
+        <div className="top-actions">
+          {syncStatus.state !== 'off' && (
+            <SyncMenu status={syncStatus} onEnable={() => void enableSync()} onSignOut={() => void disableSync()} onSwitchAccount={() => void switchSyncAccount()} />
+          )}
+          <button
+            type="button"
+            className="btn btn-plain"
+            title={`Theme: ${THEMES[data.theme]}`}
+            aria-label={`Theme: ${THEMES[data.theme]}. Change it.`}
+            onClick={() => setData((d) => ({ ...d, theme: d.theme === 'auto' ? 'light' : d.theme === 'light' ? 'dark' : 'auto' }))}
+          >
+            {themeIcon} Theme
           </button>
-          <nav className="header-nav" aria-label="Sections">
-            <button
-              type="button"
-              className={`header-tab header-tab-study ${route.view === 'home' ? 'header-tab-active' : ''}`}
-              onClick={openHome}
-            >
-              Home
-            </button>
-            <button
-              type="button"
-              className={`header-tab header-tab-study ${route.view === 'cards' || route.view === 'set' ? 'header-tab-active' : ''}`}
-              onClick={openCards}
-            >
-              Cards
-            </button>
-          </nav>
-          <div className="header-actions">
-            <SyncMenu
-              status={syncStatus}
-              onEnable={() => void enableSync()}
-              onSignOut={() => void disableSync()}
-              onSwitchAccount={() => void switchSyncAccount()}
-            />
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={cycleTheme}
-              title={`Theme: ${data.theme}`}
-              aria-label={`Theme: ${data.theme}. Click to change.`}
-            >
-              {themeIcon} {data.theme === 'auto' ? 'Auto' : data.theme === 'light' ? 'Light' : 'Dark'}
-            </button>
-          </div>
         </div>
       </header>
 
-      <main className="app-main">
-        {notice && (
-          <div className="notice fade-in" role="status">
-            {notice}
-          </div>
-        )}
-        {route.view === 'set' && activeSet ? (
-          <SetShell
-            key={activeSet.id}
-            set={activeSet}
-            material={materialFor(activeSet)}
-            progress={getProgress(data, activeSet.id)}
-            mode={route.mode}
-            startIndex={route.card}
-            onNavigate={(mode) => navigate(`/set/${activeSet.id}/${mode}`)}
-            onBack={openCards}
-            backLabel="Cards"
-            canDelete={!isExamSetId(activeSet.id)}
-            onAnswer={answerFor(activeSet.id)}
-            onToggleStar={starFor(activeSet.id)}
-            onBestTime={bestTimeFor(activeSet.id)}
-            onSaveMarkdown={saveMarkdown(activeSet)}
-            onAddNote={appendNote(activeSet)}
-            onDelete={() => removeSet(activeSet)}
-            onExport={() => exportSet(activeSet)}
-          />
-        ) : route.view === 'cards' && flashcardSets.length > 0 ? (
-          <CardsHome
-            sets={flashcardSets.map((set) => ({ set, material: materialFor(set) }))}
-            onStudy={openSetCards}
-          />
-        ) : (
-          <Library
-            data={{ ...data, sets: flashcardSets }}
-            materialFor={materialFor}
-            allowOwnerSets={allowOwnerSets}
-            canImport={ownerReady}
-            onImport={importItems}
-            onAddOwnerBasilSet={addOwnerBasilSet}
-            onDelete={removeSet}
-            onExport={exportSet}
-            onOpen={(set) => openSetCards(set.id)}
-          />
-        )}
+      <main>
+        {warning && <p className="notice notice-warning" role="alert">{warning}</p>}
+        {notice && <p className="notice" role="status">{notice}</p>}
+        {page()}
       </main>
 
-      <footer className="app-footer">
-        Flashcards stay on this device. Turn on Sync only if you want them on your other devices.{' '}
-        <a className="footer-docs-link" href={`${import.meta.env.BASE_URL}documentation/`}>Docs</a>
+      <footer>
+        <a href={`${import.meta.env.BASE_URL}documentation/`}>Help</a>
+        <a href="https://harsh.bet/">Other apps</a>
+        {syncStatus.state === 'off' && (
+          <button type="button" onClick={() => void enableSync()} title="Sync between devices is only set up for the site owner">Owner sign-in</button>
+        )}
       </footer>
     </div>
   );

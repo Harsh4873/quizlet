@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'quizlet-shell-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 // Clear older shell caches if this scope was reused.
 const LEGACY_PREFIXES = ['recall-shell-', 'sift-shell-'];
 

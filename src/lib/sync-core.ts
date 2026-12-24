@@ -61,14 +61,14 @@ export function checkSyncAccount(
     return {
       ok: false,
       problem: 'missing-email',
-      message: 'This Google account has no email address, so Quizlet cannot create a private synced workspace.',
+      message: 'That Google account has no email address, so it can’t be used here.',
     };
   }
   if (!emailVerified) {
     return {
       ok: false,
       problem: 'unverified-email',
-      message: `Verify ${signedIn} with Google before syncing Quizlet.`,
+      message: `Confirm ${signedIn} with Google first, then sign in again.`,
     };
   }
   const googleSession = signInProvider === 'google.com';
@@ -76,7 +76,7 @@ export function checkSyncAccount(
     return {
       ok: false,
       problem: 'non-google-provider',
-      message: 'Quizlet syncs only sessions signed in with Google. Sign in again with the Google button.',
+      message: 'Sign in again with the Google button.',
     };
   }
   return { ok: true };
@@ -346,16 +346,16 @@ function bareCode(code: string): string {
 export function describeSyncError(code: string): string {
   switch (bareCode(code)) {
     case 'permission-denied':
-      return 'Firestore turned down this request for the signed-in account. Sync retries on its own; if it keeps failing, sign out and back in with a verified Google account.';
+      return 'The server turned down this account. It will try again on its own. If that keeps happening, sign out and back in.';
     case 'unauthenticated':
-      return 'The Google session expired. Sign out and back in to resume syncing.';
+      return 'Your sign-in expired. Sign out and back in to keep syncing.';
     case 'unavailable':
     case 'deadline-exceeded':
-      return 'Offline. Changes will sync when you reconnect.';
+      return 'You’re offline. Changes will sync when you’re back.';
     case 'resource-exhausted':
-      return 'Firestore is rate limiting this account. Sync will slow down and try again.';
+      return 'Too many changes at once. Sync will slow down and try again.';
     case 'failed-precondition':
-      return 'Firestore could not use this browser session. Close other tabs of Quizlet and try again.';
+      return 'Another tab is in the way. Close other tabs of this app and try again.';
     default:
       return `Sync failed (${bareCode(code) || 'unknown error'}). Retrying…`;
   }
@@ -389,13 +389,13 @@ export function classifySignInError(code: string): SignInOutcome {
 export function describeAuthError(code: string): string {
   switch (code) {
     case 'auth/unauthorized-domain':
-      return 'Google sign-in is not allowed from this domain. Add it to the Firebase Authentication authorized domains.';
+      return 'Google sign-in isn’t allowed on this address. Add it to the authorized domains in Firebase.';
     case 'auth/operation-not-allowed':
       return 'Google sign-in is switched off for this Firebase project.';
     case 'auth/network-request-failed':
-      return 'Could not reach Google to finish signing in. Check the connection and try again.';
+      return 'Couldn’t reach Google. Check your connection and try again.';
     case 'auth/popup-blocked':
-      return 'The browser blocked the Google sign-in window. Allow pop-ups for this site, or try again.';
+      return 'The browser blocked the Google window. Allow pop-ups for this site and try again.';
     case 'auth/account-exists-with-different-credential':
       return 'That address is already signed up with a different provider. Use the original sign-in method.';
     case 'auth/invalid-api-key':

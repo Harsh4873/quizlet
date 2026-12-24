@@ -1,91 +1,67 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { emptyDeckKeepsPlace, Flashcards } from '../src/components/Flashcards';
-import { Library } from '../src/components/Library';
-import { MatchView } from '../src/components/MatchView';
+import { modesFor } from '../src/components/DeckPage';
+import { deckParts, Flashcards } from '../src/components/Flashcards';
+import { Home, studiedWhen } from '../src/components/Home';
+import { NewDeck } from '../src/components/NewDeck';
+import { EXAM_MARKDOWN, EXAM_SET_ID } from '../src/lib/course-decks';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { OWNER_BASIL_CS_STATS_ID, OWNER_BASIL_CS_STATS_TITLE } from '../src/lib/owner-set';
-import { EXAM_MARKDOWN, EXAM_SET_ID, EXAM_SET_TITLE } from '../src/lib/sample';
-import { defaultData, upsertSet } from '../src/lib/store';
-import type { StudyMaterial, StudySet } from '../src/model';
+import { createSet, defaultData, upsertSet } from '../src/lib/store';
+import type { TermCard } from '../src/model';
 
-function studySet(id: string, title: string, markdown: string): StudySet {
-  return { id, title, markdown, createdAt: 1, updatedAt: 1 };
-}
+const card = (id: string, term: string, definition: string, section = ''): TermCard => ({ id, term, definition, section, source: 'card' });
+const nothing = () => {};
 
-const emptyMaterial: StudyMaterial = {
-  doc: { blocks: [] },
-  terms: [],
-  clozes: [],
-  outline: [],
-  stats: { words: 0, readingMinutes: 0, sections: 0, terms: 0, clozes: 0 },
-};
-
-describe('home remove button', () => {
-  it('hides Remove on Exam 1 and keeps it on other sets', () => {
-    const data = upsertSet(
-      upsertSet(defaultData(), studySet(EXAM_SET_ID, EXAM_SET_TITLE, 'Q: One?\nA: Yes.\n')),
-      studySet(OWNER_BASIL_CS_STATS_ID, OWNER_BASIL_CS_STATS_TITLE, '## Basil\n\nA private note.\n'),
-    );
-    const html = renderToStaticMarkup(createElement(Library, {
-      data,
-      materialFor: () => emptyMaterial,
-      onImport: () => {},
-      onDelete: () => {},
-      onExport: () => {},
-      onOpen: () => {},
-    }));
-    expect(html).toContain(`Export ${EXAM_SET_TITLE}`);
-    expect(html).not.toContain(`Remove ${EXAM_SET_TITLE}`);
-    expect(html).toContain(`Remove ${OWNER_BASIL_CS_STATS_TITLE}`);
+describe('first visit', () => {
+  it('starts with making a deck, not with signing in', () => {
+    const html = renderToStaticMarkup(createElement(NewDeck, { first: true, onSave: nothing, onEdit: nothing }));
+    expect(html).toContain('Make flashcards');
+    expect(html).toContain('Spanish verbs');
+    expect(html).not.toMatch(/sign in/i);
   });
 });
 
-describe('match tiles', () => {
-  it('shows a long definition in full', () => {
-    const definition = `distinct answer ${'x'.repeat(160)}`;
-    const material: StudyMaterial = {
-      ...emptyMaterial,
-      terms: [1, 2, 3].map((n) => ({
-        id: `t${n}`,
-        term: `Term ${n}`,
-        definition: n === 1 ? definition : `Definition ${n} is long enough to pair`,
-        section: 'Terms',
-        source: 'bold' as const,
-      })),
-      stats: { ...emptyMaterial.stats, terms: 3 },
-    };
-    const html = renderToStaticMarkup(createElement(MatchView, {
-      material,
-      progress: { cards: {} },
-      onAnswer: () => {},
-      onBestTime: () => {},
+describe('deck list', () => {
+  it('offers Remove on a person’s own decks but not on the course decks', () => {
+    const own = createSet('Mine', '# Mine', 5);
+    const data = upsertSet(upsertSet(defaultData(), own), { id: EXAM_SET_ID, title: 'Exam 1', markdown: 'Q: One?\nA: Yes, one.\n', createdAt: 1, updatedAt: 1 });
+    const html = renderToStaticMarkup(createElement(Home, {
+      data, decks: data.sets, cardsOf: (set) => extractStudyMaterial(set.markdown).terms, onOpen: nothing, onNew: nothing, onEdit: nothing, onShare: nothing, onDownload: nothing, onRemove: nothing, onBackup: nothing, onRestore: nothing,
     }));
-    expect(html).toContain(definition);
+    expect(html).toContain('CSCE 627, 1 card');
+    expect(html).toContain('More for Mine');
+  });
+
+  it('says when a deck was last studied in plain words', () => {
+    const now = new Date(2026, 5, 10, 9).getTime();
+    expect(studiedWhen(new Date(2026, 5, 10, 1).getTime(), now)).toBe('today');
+    expect(studiedWhen(new Date(2026, 5, 9, 23).getTime(), now)).toBe('yesterday');
+    expect(studiedWhen(new Date(2026, 5, 7).getTime(), now)).toBe('3 days ago');
+    expect(studiedWhen(new Date(2026, 4, 1).getTime(), now)).toMatch(/^on May 1$/);
   });
 });
 
-describe('flashcard places', () => {
-  it('offers gym and example filters and names the place on the card', () => {
-    const material = extractStudyMaterial(EXAM_MARKDOWN);
-    const html = renderToStaticMarkup(createElement(Flashcards, {
-      material,
-      progress: { cards: {} },
-      onAnswer: () => {},
-      onToggleStar: () => {},
-    }));
-    expect(html).toContain('All places');
-    expect(html).toContain('aria-pressed="true">All places');
-    expect(html).toContain('Gym (');
-    expect(html).toContain('Examples (');
-    expect(html).toContain('· gym');
+describe('ways to study', () => {
+  it('only offers modes that work for the deck', () => {
+    const short = ['a', 'b', 'c', 'd'].map((id) => card(id, `word ${id}`, `meaning ${id}`));
+    expect(modesFor(short)).toEqual(['cards', 'quiz', 'type', 'match', 'list']);
+    expect(modesFor(short.slice(0, 1))).toEqual(['cards', 'list']);
+    const long = ['a', 'b', 'c', 'd'].map((id) => card(id, `${id} ${'long '.repeat(30)}`, `${id} ${'answer '.repeat(30)}`));
+    expect(modesFor(long)).toEqual(['cards', 'quiz', 'list']);
   });
 
-  it('keeps the place when a weak or starred slice of that place is empty', () => {
-    expect(emptyDeckKeepsPlace('weak', true)).toBe(true);
-    expect(emptyDeckKeepsPlace('starred', true)).toBe(true);
-    expect(emptyDeckKeepsPlace('weak', false)).toBe(false);
-    expect(emptyDeckKeepsPlace('all', false)).toBe(false);
+  it('splits the course decks into gym and example cards, and other decks by heading', () => {
+    expect(deckParts(extractStudyMaterial(EXAM_MARKDOWN).terms).map((part) => part.label)).toEqual(['Gym', 'Examples']);
+    expect(deckParts([card('a', 'x', 'y', 'One'), card('b', 'x2', 'y', 'Two')]).map((part) => part.label)).toEqual(['One', 'Two']);
+    expect(deckParts([card('a', 'x', 'y'), card('b', 'x2', 'y')])).toEqual([]);
+  });
+
+  it('shows the first card with both answers ready to press', () => {
+    const html = renderToStaticMarkup(createElement(Flashcards, { deckId: 'd', terms: [card('a', 'hablar', 'to speak'), card('b', 'ir', 'to go')], progress: { cards: {} }, onAnswer: nothing, onToggleStar: nothing }));
+    expect(html).toContain('1 of 2');
+    expect(html).toContain('hablar');
+    expect(html).toContain('Still learning');
+    expect(html).toContain('Got it');
   });
 });

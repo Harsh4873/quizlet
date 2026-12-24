@@ -6,57 +6,14 @@ import {
   createOwnerBasilCsStatsSet,
   isOwnerSetId,
 } from './owner-set';
-import { PAPER_PREFIX } from './paper-set';
-import { EXAM_DECKS, isExamSetId } from './sample';
-import { defaultData, deleteSet, nextDataTimestamp, upsertSet } from './store';
+import { EXAM_DECKS, isExamSetId } from './course-decks';
+import { hasExamImportMarker, isPaperSetId } from './library-rules';
+import { DECK_PREFIX, deleteSet, nextDataTimestamp, upsertSet } from './store';
 
-const IMPORT_MARKER = 'quizlet-import: user';
 
-/** An explicit user import survives the bundled exam fallback on reload and sync. */
-export function markExamImport(markdown: string): string {
-  if (hasExamImportMarker(markdown)) return markdown;
-  const frontMatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)(?:\r?\n|$)/);
-  if (frontMatter) {
-    return markdown.replace(frontMatter[0], `---\n${IMPORT_MARKER}\n${frontMatter[1]}\n---\n`);
-  }
-  return `---\n${IMPORT_MARKER}\n---\n\n${markdown}`;
-}
-
-export function hasExamImportMarker(markdown: string): boolean {
-  const frontMatter = markdown.match(/^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)(?:\r?\n|$)/);
-  return Boolean(frontMatter && /^quizlet-import:\s*user\s*$/m.test(frontMatter[1]));
-}
-
-function isPaperSetId(setId: string): boolean {
-  return setId.startsWith(PAPER_PREFIX);
-}
-
-/** Exam decks (public bundles), Research papers, and private owner-vault decks. */
+/** The course decks that ship with the app, papers, the owner's private decks, and decks people make. */
 export function isKeptQuizletSetId(setId: string): boolean {
-  return isExamSetId(setId) || isPaperSetId(setId) || isOwnerSetId(setId);
-}
-
-/** Signed-out open: theme only. Decks arrive from the owner vault after Sync. */
-export function libraryOnOpen(accountId: string | null, saved: AppData): AppData {
-  if (accountId) return saved;
-  return { ...defaultData(), theme: saved.theme };
-}
-
-/** A Google account outside the owner vault sees no cards. */
-export function libraryAfterRejectedAccount(data: AppData): AppData {
-  return { ...defaultData(), theme: data.theme };
-}
-
-/**
- * Sync is off. Keep the account cache current while the in-memory library
- * still has sets. Skip the write after a rejected account has emptied it, so
- * that blank library cannot replace the cache. With no account id, only the
- * theme belongs in the signed-out cache.
- */
-export function offlineLibraryWrite(accountId: string | null, data: AppData): 'account' | 'theme-only' | 'skip' {
-  if (!accountId) return 'theme-only';
-  if (data.sets.length > 0) return 'account';
-  return 'skip';
+  return isExamSetId(setId) || isPaperSetId(setId) || isOwnerSetId(setId) || setId.startsWith(DECK_PREFIX);
 }
 
 export function clearSetTombstone(data: AppData, setId: string): AppData {
@@ -86,10 +43,9 @@ function ensureBasilDeck(data: AppData, now: number): AppData {
 }
 
 /**
- * Quizlet ships the course exam decks and Basil CS/stats. Leave `paper-*` (Research) and
- * other `owner-*` sets alone, including their markdown. An explicitly imported
- * exam deck is an exception to the bundled fallback. Tombstone every
- * other flashcard set so old decks disappear on sync.
+ * The owner's signed-in library: the course decks and Basil CS/stats are filled in, papers,
+ * private decks and decks made in the app are left alone, and decks from the old version are
+ * removed everywhere. A course deck that was edited keeps the edits.
  */
 export function ensureQuizletLibrary(data: AppData, now = Date.now()): AppData {
   let next = data;

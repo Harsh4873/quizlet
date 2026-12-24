@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { htmlToMarkdown, looksLikeHtml, normalizeHtmlInMarkdown, structuredAbstractParts } from '../src/lib/html-text';
+import { htmlToMarkdown, looksLikeHtml, normalizeHtmlInMarkdown } from '../src/lib/html-text';
 import { parseMarkdown } from '../src/lib/markdown';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { abstractOnlyMarkdown } from '../src/lib/europepmc';
 
 // The shape PubMed returns for a structured abstract.
 const PUBMED_ABSTRACT =
@@ -104,59 +103,9 @@ describe('the markdown parser handles HTML in stored documents', () => {
 
   it('builds study material from it, with no tags left in the cards', () => {
     const material = extractStudyMaterial(`# A paper\n\n${PUBMED_ABSTRACT}\n`);
-    const everything = [
-      ...material.terms.map((t) => `${t.term} ${t.definition}`),
-      ...material.clozes.map((c) => `${c.prompt} ${c.answer}`),
-      ...material.outline.map((o) => o.title),
-    ].join(' ');
+    const everything = material.terms.map((t) => `${t.section} ${t.term} ${t.definition}`).join(' ');
+    expect(everything).toContain('Methods');
     expect(everything).not.toMatch(/<\/?h[1-6]>/);
-    expect(material.outline.map((o) => o.title)).toContain('Methods');
   });
 });
 
-describe('structuredAbstractParts', () => {
-  it('splits an HTML-labelled abstract', () => {
-    const parts = structuredAbstractParts(PUBMED_ABSTRACT);
-    expect(parts.map((p) => p.label)).toEqual(['Background', 'Methods', 'Results', 'Conclusions']);
-    expect(parts[0].body).toContain('Evidence describing');
-    // No tags survive, though a decoded "<8 SNPs" legitimately keeps its "<".
-    expect(parts.every((p) => !/<\/?[a-z]/i.test(p.body))).toBe(true);
-    expect(parts[1].body).toContain('[<8 SNPs]');
-  });
-
-  it('splits a run-in capitalised abstract', () => {
-    const parts = structuredAbstractParts(
-      'BACKGROUND: Something is unclear. METHODS: We did a study of it. RESULTS: It worked well.',
-    );
-    expect(parts.map((p) => p.label)).toEqual(['Background', 'Methods', 'Results']);
-  });
-
-  it('returns nothing for an unstructured abstract', () => {
-    expect(structuredAbstractParts('A single flowing paragraph with no labelled sections at all.')).toEqual([]);
-  });
-});
-
-describe('abstract-only paper markdown', () => {
-  const conversion = abstractOnlyMarkdown(
-    { title: 'A paper', authors: ['Rivera A'], journal: 'J Test', year: '2022', pmid: '34984435', keywords: [] },
-    PUBMED_ABSTRACT,
-    'PubMed abstract',
-  );
-
-  it('never carries HTML through to the stored markdown', () => {
-    expect(conversion.markdown).not.toMatch(/<\/?[a-z]+>/i);
-  });
-
-  it('renders the labelled sections as study bullets', () => {
-    expect(conversion.markdown).toContain('- **Background**: Evidence describing');
-    expect(conversion.markdown).toContain('- **Methods**:');
-    expect(conversion.markdown).toContain('- **Conclusions**:');
-  });
-
-  it('produces clean cards from those bullets', () => {
-    const material = extractStudyMaterial(conversion.markdown);
-    const background = material.terms.find((t) => t.term === 'Background');
-    expect(background?.definition).toContain('Evidence describing');
-    expect(background?.definition).not.toContain('<');
-  });
-});

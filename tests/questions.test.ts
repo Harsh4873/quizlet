@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { SAMPLE_MARKDOWN } from '../src/lib/sample';
-import { buildMatchRound, buildQuiz, mulberry32, shuffle } from '../src/lib/questions';
+import { EXAM_MARKDOWN } from '../src/lib/course-decks';
+import { buildMatchRound, buildQuiz, matchable, mulberry32, shuffle, typedQuestions } from '../src/lib/questions';
 
 const QUIZ_FIXTURE = `# Study fixture
 
@@ -24,7 +24,7 @@ A: Retrieval strengthens the memory trace — the testing effect.
 `;
 
 const material = extractStudyMaterial(QUIZ_FIXTURE);
-const examMaterial = extractStudyMaterial(SAMPLE_MARKDOWN);
+const examMaterial = extractStudyMaterial(EXAM_MARKDOWN);
 
 describe('mulberry32 + shuffle', () => {
   it('is deterministic per seed and does not mutate the input', () => {
@@ -41,8 +41,8 @@ describe('mulberry32 + shuffle', () => {
 
 describe('buildQuiz', () => {
   it('builds well-formed questions with the right answer present exactly once', () => {
-    const quiz = buildQuiz(material.terms, material.clozes, { count: 10, seed: 3 });
-    expect(quiz).toHaveLength(10);
+    const quiz = buildQuiz(material.terms, { count: 6, seed: 3 });
+    expect(quiz).toHaveLength(6);
     for (const q of quiz) {
       expect(q.options.length).toBeGreaterThanOrEqual(3);
       expect(q.options.length).toBeLessThanOrEqual(4);
@@ -57,14 +57,14 @@ describe('buildQuiz', () => {
   });
 
   it('is deterministic for a seed and varies across seeds', () => {
-    const a = buildQuiz(material.terms, material.clozes, { count: 8, seed: 11 });
-    const b = buildQuiz(material.terms, material.clozes, { count: 8, seed: 11 });
+    const a = buildQuiz(material.terms, { count: 8, seed: 11 });
+    const b = buildQuiz(material.terms, { count: 8, seed: 11 });
     expect(a).toEqual(b);
   });
 
   it('respects a card filter', () => {
     const allowed = new Set(material.terms.slice(0, 5).map((t) => t.id));
-    const quiz = buildQuiz(material.terms, material.clozes, { seed: 1, cardIds: allowed });
+    const quiz = buildQuiz(material.terms, { seed: 1, cardIds: allowed });
     expect(quiz.length).toBeGreaterThan(0);
     for (const q of quiz) expect(allowed.has(q.cardId)).toBe(true);
   });
@@ -72,7 +72,7 @@ describe('buildQuiz', () => {
   it('keeps section recall cards in question-to-answer form', () => {
     const section = material.terms.find((card) => card.source === 'section');
     expect(section).toBeDefined();
-    const quiz = buildQuiz(material.terms, material.clozes, { seed: 9, cardIds: new Set([section!.id]) });
+    const quiz = buildQuiz(material.terms, { seed: 9, cardIds: new Set([section!.id]) });
     expect(quiz).toHaveLength(1);
     expect(quiz[0].kind).toBe('term-to-def');
     expect(quiz[0].prompt).toBe(section!.term);
@@ -80,12 +80,12 @@ describe('buildQuiz', () => {
 
   it('returns no term questions when there are fewer than four terms', () => {
     const few = material.terms.slice(0, 3);
-    const quiz = buildQuiz(few, [], { seed: 1 });
+    const quiz = buildQuiz(few, { seed: 1 });
     expect(quiz).toHaveLength(0);
   });
 
   it('builds a quiz from the Exam 1 deck', () => {
-    const quiz = buildQuiz(examMaterial.terms, examMaterial.clozes, { count: 10, seed: 2 });
+    const quiz = buildQuiz(examMaterial.terms, { count: 10, seed: 2 });
     expect(quiz.length).toBeGreaterThan(0);
     expect(examMaterial.terms.length).toBeLessThanOrEqual(140);
   });
@@ -93,13 +93,29 @@ describe('buildQuiz', () => {
 
 describe('buildMatchRound', () => {
   it('samples the requested number of unique pairs', () => {
-    const round = buildMatchRound(material.terms, 6, 5);
-    expect(round).toHaveLength(6);
-    expect(new Set(round.map((p) => p.id)).size).toBe(6);
+    const round = buildMatchRound(material.terms, 4, 5);
+    expect(round).toHaveLength(4);
+    expect(new Set(round.map((p) => p.id)).size).toBe(4);
   });
 
   it('caps at the available terms', () => {
     const round = buildMatchRound(material.terms.slice(0, 2), 6, 5);
     expect(round).toHaveLength(2);
+  });
+});
+
+describe('which cards suit a mode', () => {
+  const card = (id: string, term: string, definition: string) => ({ id, term, definition, section: '', source: 'card' as const });
+
+  it('leaves long answers and repeated answers out of Match', () => {
+    const cards = [card('a', 'ATP', 'energy'), card('b', 'NADH', 'energy'), card('c', 'Osmosis', 'x'.repeat(200)), card('d', 'Gold', 'Au')];
+    expect(matchable(cards).map((item) => item.id)).toEqual(['a', 'd']);
+  });
+
+  it('asks for the shorter side when typing', () => {
+    expect(typedQuestions([card('a', 'osmosis', 'water moving through a membrane')])).toEqual([{ cardId: 'a', prompt: 'water moving through a membrane', answer: 'osmosis' }]);
+    expect(typedQuestions([card('b', 'What is the capital of Peru?', 'Lima')])).toEqual([{ cardId: 'b', prompt: 'What is the capital of Peru?', answer: 'Lima' }]);
+    expect(typedQuestions([card('c', 'The ____ makes ATP', 'mitochondria')])[0].answer).toBe('mitochondria');
+    expect(typedQuestions([card('d', 'x'.repeat(80), 'y'.repeat(80))])).toEqual([]);
   });
 });

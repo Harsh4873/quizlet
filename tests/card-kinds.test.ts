@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CARD_KINDS, kindOf } from '../src/lib/card-kinds';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { EXAM_MARKDOWN } from '../src/lib/sample';
+import { EXAM_MARKDOWN } from '../src/lib/course-decks';
 
 describe('card kinds', () => {
   it('maps each deck heading to its kind and place', () => {

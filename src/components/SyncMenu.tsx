@@ -92,13 +92,7 @@ export function SyncMenu({ status, onEnable, onSignOut, onSwitchAccount }: SyncM
     signedOutRef.current?.focus({ preventScroll: true });
   }, [status.state]);
 
-  if (status.state === 'off') {
-    return (
-      <button ref={signedOutRef} type="button" className="btn btn-ghost btn-sm" onClick={onEnable} title="Sign in to sync sets between devices">
-        <CloudOff size={16} aria-hidden /> Sync
-      </button>
-    );
-  }
+  if (status.state === 'off') return null;
 
   const icon =
     status.state === 'synced' ? (
@@ -136,7 +130,7 @@ export function SyncMenu({ status, onEnable, onSignOut, onSwitchAccount }: SyncM
           {status.email && <div className="sync-email">{status.email}</div>}
           {status.state === 'error' && status.error && <p className="sync-error">{status.error}</p>}
           {status.state !== 'error' && (
-            <p className="sync-note">Sets and progress sync to your private Firebase account across devices.</p>
+            <p className="sync-note">Your decks and progress are the same on every device you sign in to.</p>
           )}
           <div className="sync-pop-actions">
             {status.wrongAccount && (

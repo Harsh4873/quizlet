@@ -316,7 +316,7 @@ describe('failures recover', () => {
   it('never tells anyone to redeploy the rules over a denied request', () => {
     const denied = describeSyncError('permission-denied');
     expect(denied).not.toMatch(/deploy|firestore\.rules|npm run/i);
-    expect(denied).toMatch(/retr/i);
+    expect(denied).toMatch(/try again/i);
     expect(describeSyncError('unavailable')).toMatch(/offline/i);
     expect(describeSyncError('')).toMatch(/unknown error/i);
     expect(describeSyncError('firestore/permission-denied')).toBe(denied);
@@ -379,16 +379,14 @@ describe('checkSyncAccount', () => {
       .toBe('non-google-provider');
   });
 
-  it('names Quizlet when the session cannot sync', () => {
+  it('says what to do about a rejected account without naming the server software', () => {
     const messages = [
       checkSyncAccount(null, true, 'google.com').message,
       checkSyncAccount('someone@school.test', false, 'google.com').message,
       checkSyncAccount('owner@example.test', true, 'password').message,
       describeSyncError('failed-precondition'),
+      describeSyncError('permission-denied'),
     ];
-    for (const message of messages) {
-      expect(message).toMatch(/Quizlet/);
-      expect(message).not.toMatch(/Research/);
-    }
+    for (const message of messages) expect(message).not.toMatch(/Firestore|vault|session/i);
   });
 });

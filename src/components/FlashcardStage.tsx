@@ -4,10 +4,12 @@ import { Maximize2, Minimize2 } from 'lucide-react';
 interface Props {
   position: number;
   total: number;
+  /** Options and Listen, beside the count. */
+  tools: ReactNode;
   children: ReactNode;
 }
 
-export function FlashcardStage({ position, total, children }: Props) {
+export function FlashcardStage({ position, total, tools, children }: Props) {
   const [expanded, setExpanded] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const screen = useRef<HTMLDivElement>(null);
@@ -32,7 +34,7 @@ export function FlashcardStage({ position, total, children }: Props) {
 
   useEffect(() => {
     if (!expanded) return;
-    screen.current?.querySelectorAll('.flashcard-face').forEach((face) => { face.scrollTop = 0; });
+    screen.current?.querySelectorAll('.face').forEach((face) => { face.scrollTop = 0; });
     screen.current?.querySelector<HTMLButtonElement>('.flashcard')?.focus({ preventScroll: true });
   }, [expanded, position]);
 
@@ -56,24 +58,26 @@ export function FlashcardStage({ position, total, children }: Props) {
   }
 
   const controls = (
-    <div className="flashcard-stage-heading">
-      <span className="card-counter" aria-label={`Card ${position} of ${total}`}>{position} / {total}</span>
+    <div className="stage-bar">
+      <span className="count">{position} of {total}</span>
+      {tools}
       {expanded ? (
-        <button type="button" className="chip" onClick={leave}>
-          <Minimize2 size={15} aria-hidden /> Exit fullscreen
+        <button type="button" className="btn btn-plain" onClick={leave}>
+          <Minimize2 size={16} aria-hidden /> Exit full screen
         </button>
       ) : (
-        <button type="button" ref={enterButton} className="chip" onClick={enter} aria-haspopup="dialog">
-          <Maximize2 size={15} aria-hidden /> Fullscreen
+        <button type="button" ref={enterButton} className="btn btn-plain full-screen" onClick={enter} aria-haspopup="dialog">
+          <Maximize2 size={16} aria-hidden /> Full screen
         </button>
       )}
+      <span className="known-bar" aria-hidden><span style={{ width: `${((position - 1) / total) * 100}%` }} /></span>
     </div>
   );
 
   return (
     <>
       {!expanded && <>{controls}{children}</>}
-      <dialog ref={dialog} className="flashcard-stage-dialog" aria-label="Fullscreen flashcards"
+      <dialog ref={dialog} className="flashcard-stage-dialog" aria-label="Flashcards, full screen"
         onCancel={(event) => { event.preventDefault(); leave(); }}
         onClose={() => {
           setExpanded(false);

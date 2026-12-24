@@ -1,12 +1,11 @@
 {
-  "name": "quizlet-exam-flashcards",
+  "name": "flashcards",
   "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "audit:study": "vite-node scripts/audit-study-material.ts",
     "test": "vitest run --exclude tests/firestore.rules.test.ts",
     "test:rules": "npx --yes firebase-tools@15.14.0 emulators:exec --project demo-research --only firestore \"vitest run tests/firestore.rules.test.ts --testTimeout=60000\"",
     "deploy:rules": "npx --yes firebase-tools deploy --only firestore:rules --project pickledgerpro",
@@ -17,7 +16,6 @@
     "firebase": "^12.16.0",
     "jszip": "^3.10.2",
     "lucide-react": "^0.468.0",
-    "pdfjs-dist": "^5.7.284",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

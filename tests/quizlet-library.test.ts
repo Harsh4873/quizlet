@@ -8,68 +8,18 @@ import {
   createOwnerBasilCsStatsSet,
   isOwnerSetId,
 } from '../src/lib/owner-set';
-import {
-  ensureQuizletLibrary,
-  hasExamImportMarker,
-  isKeptQuizletSetId,
-  libraryAfterRejectedAccount,
-  libraryOnOpen,
-  markExamImport,
-  offlineLibraryWrite,
-} from '../src/lib/quizlet-library';
-import { EXAM_MARKDOWN, EXAM_SET_ID, EXAM_SET_TITLE, EXAM_2_SET_ID, EXAM_3_SET_ID, FINAL_SET_ID } from '../src/lib/sample';
-import { defaultData, loadAccountData, memoryStorage, saveAccountData, upsertSet } from '../src/lib/store';
+import { hasExamImportMarker, markExamImport, offlineLibraryWrite } from '../src/lib/library-rules';
+import { ensureQuizletLibrary, isKeptQuizletSetId } from '../src/lib/quizlet-library';
+import { EXAM_MARKDOWN, EXAM_SET_ID, EXAM_SET_TITLE, EXAM_2_SET_ID, EXAM_3_SET_ID, FINAL_SET_ID } from '../src/lib/course-decks';
+import { createSet, defaultData, loadAccountData, memoryStorage, saveAccountData, upsertSet } from '../src/lib/store';
 
-describe('signed-out and rejected accounts', () => {
-  it('opens with no cards when nobody is signed in', () => {
-    const saved = upsertSet(defaultData(), {
-      id: EXAM_SET_ID,
-      title: EXAM_SET_TITLE,
-      markdown: EXAM_MARKDOWN,
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    const opened = libraryOnOpen(null, { ...saved, theme: 'dark' });
-    expect(opened.sets).toEqual([]);
-    expect(opened.theme).toBe('dark');
-  });
-
-  it('keeps a returning account cache', () => {
-    const saved = upsertSet(defaultData(), {
-      id: EXAM_SET_ID,
-      title: EXAM_SET_TITLE,
-      markdown: 'Q: Cached?\nA: Yes.\n',
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    expect(libraryOnOpen('vault-1', saved)).toBe(saved);
-  });
-
-  it('clears every card for a Google account outside the vault', () => {
-    const saved = upsertSet(defaultData(), {
-      id: OWNER_BASIL_CS_STATS_ID,
-      title: OWNER_BASIL_CS_STATS_TITLE,
-      markdown: BASIL_MARKDOWN,
-      createdAt: 1,
-      updatedAt: 1,
-    });
-    const cleared = libraryAfterRejectedAccount({ ...saved, theme: 'light' });
-    expect(cleared.sets).toEqual([]);
-    expect(cleared.progress).toEqual({});
-    expect(cleared.theme).toBe('light');
-  });
-
-  it('keeps writing an account cache while sync is off and the library still has sets', () => {
-    const saved = upsertSet(defaultData(), {
-      id: EXAM_SET_ID,
-      title: EXAM_SET_TITLE,
-      markdown: EXAM_MARKDOWN,
-      createdAt: 1,
-      updatedAt: 1,
-    });
+describe('saving while signed out', () => {
+  it('keeps the owner’s decks in their own copy, and never writes an empty one over it', () => {
+    const saved = upsertSet(defaultData(), { id: EXAM_SET_ID, title: EXAM_SET_TITLE, markdown: EXAM_MARKDOWN, createdAt: 1, updatedAt: 1 });
     expect(offlineLibraryWrite('vault-1', saved)).toBe('account');
-    expect(offlineLibraryWrite('vault-1', libraryAfterRejectedAccount(saved))).toBe('skip');
-    expect(offlineLibraryWrite(null, saved)).toBe('theme-only');
+    expect(offlineLibraryWrite('vault-1', defaultData())).toBe('skip');
+    expect(offlineLibraryWrite(null, saved)).toBe('device');
+    expect(offlineLibraryWrite(null, defaultData())).toBe('device');
   });
 });
 
@@ -80,9 +30,17 @@ describe('quizlet set allowlist', () => {
     expect(isKeptQuizletSetId(OWNER_BASIL_CS_STATS_ID)).toBe(true);
     expect(isOwnerSetId(OWNER_BASIL_CS_STATS_ID)).toBe(true);
     expect(OWNER_BASIL_CS_STATS_ID.startsWith(OWNER_SET_PREFIX)).toBe(true);
-    expect(OWNER_BASIL_CS_STATS_TITLE).toBe('Basil CS/stats — Ioerger Sep 2026');
+    expect(OWNER_BASIL_CS_STATS_TITLE).toBe('Basil CS/stats');
+    expect(isKeptQuizletSetId('deck-abc')).toBe(true);
     expect(isKeptQuizletSetId('old-deck')).toBe(false);
     expect(isOwnerSetId(EXAM_SET_ID)).toBe(false);
+  });
+
+  it('leaves decks made in the app alone', () => {
+    const deck = createSet('Spanish', '# Spanish', 5);
+    const next = ensureQuizletLibrary(upsertSet(defaultData(), deck), 100);
+    expect(next.sets.find((set) => set.id === deck.id)).toEqual(deck);
+    expect(next.tombstones[deck.id]).toBeUndefined();
   });
 
   it('creates the bundled Basil deck', () => {

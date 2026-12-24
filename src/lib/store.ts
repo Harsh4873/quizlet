@@ -2,7 +2,13 @@ import type { AppData, CardProgress, SetProgress, StudySet, Theme } from '../mod
 import { emptyCardProgress } from '../model';
 import { hashId } from './extract';
 
-const KEY = 'recall.data.v1';
+/** Decks made in this browser without signing in. */
+const KEY = 'flashcards.data.v1';
+/**
+ * Paper reader keeps its papers under this key on the same site, so this app only
+ * reads the theme from it. Signed-in copies of the shared library sit under the same prefix.
+ */
+const SHARED_KEY = 'recall.data.v1';
 const ACTIVE_ACCOUNT_KEY = 'recall.active-account.v1';
 
 export interface StorageLike {
@@ -104,26 +110,44 @@ function sanitize(raw: unknown): AppData {
   return data;
 }
 
-export function loadData(storage: StorageLike = defaultStorage()): AppData {
+function readParsed(key: string, storage: StorageLike): { data: AppData; found: boolean; unreadable: boolean } {
+  let raw: string | null;
   try {
-    const raw = storage.getItem(KEY);
-    if (!raw) return defaultData();
-    return sanitize(JSON.parse(raw));
+    raw = storage.getItem(key);
   } catch {
-    return defaultData();
+    raw = null;
+  }
+  if (!raw) return { data: defaultData(), found: false, unreadable: false };
+  try {
+    return { data: sanitize(JSON.parse(raw)), found: true, unreadable: false };
+  } catch {
+    return { data: defaultData(), found: true, unreadable: true };
   }
 }
 
-export function saveData(data: AppData, storage: StorageLike = defaultStorage()): void {
+/** True when decks are stored but can't be read. The stored text is then left as it is. */
+export function libraryUnreadable(uid: string | null, storage: StorageLike = defaultStorage()): boolean {
+  return readParsed(uid ? accountDataKey(uid) : KEY, storage).unreadable;
+}
+
+export function loadData(storage: StorageLike = defaultStorage()): AppData {
+  const own = readParsed(KEY, storage);
+  if (own.found) return own.data;
+  return { ...defaultData(), theme: readParsed(SHARED_KEY, storage).data.theme };
+}
+
+/** False when the browser refuses, usually because its space for this site is full. */
+export function saveData(data: AppData, storage: StorageLike = defaultStorage()): boolean {
   try {
     storage.setItem(KEY, JSON.stringify(data));
+    return true;
   } catch {
-    /* quota exceeded or storage blocked; keep the in-memory copy */
+    return false;
   }
 }
 
 function accountDataKey(uid: string): string {
-  return `${KEY}.account.${encodeURIComponent(uid)}`;
+  return `${SHARED_KEY}.account.${encodeURIComponent(uid)}`;
 }
 
 export function readActiveAccountId(storage: StorageLike = defaultStorage()): string | null {
@@ -160,24 +184,19 @@ export function loadAccountData(
   uid: string,
   storage: StorageLike = defaultStorage(),
 ): AppData {
-  try {
-    const raw = storage.getItem(accountDataKey(uid));
-    if (!raw) return defaultData();
-    return sanitize(JSON.parse(raw));
-  } catch {
-    return defaultData();
-  }
+  return readParsed(accountDataKey(uid), storage).data;
 }
 
 export function saveAccountData(
   uid: string,
   data: AppData,
   storage: StorageLike = defaultStorage(),
-): void {
+): boolean {
   try {
     storage.setItem(accountDataKey(uid), JSON.stringify(data));
+    return true;
   } catch {
-    /* quota exceeded or storage blocked; keep the in-memory copy */
+    return false;
   }
 }
 
@@ -196,19 +215,25 @@ export function loadOrAdoptOwnerVaultData(
 ): AppData {
   if (hasAccountData(vaultId, storage)) return loadAccountData(vaultId, storage);
 
+  // A copy that can't be read must not be replaced by an empty one, or copied into the vault as one.
   if (activeAccountId === authenticatedLegacyUid) {
-    saveAccountData(vaultId, activeData, storage);
+    if (!libraryUnreadable(authenticatedLegacyUid, storage)) saveAccountData(vaultId, activeData, storage);
   } else if (hasAccountData(authenticatedLegacyUid, storage)) {
-    saveAccountData(vaultId, loadAccountData(authenticatedLegacyUid, storage), storage);
+    if (!libraryUnreadable(authenticatedLegacyUid, storage)) {
+      saveAccountData(vaultId, loadAccountData(authenticatedLegacyUid, storage), storage);
+    }
   } else if (activeAccountId === null) {
-    saveAccountData(vaultId, activeData, storage);
+    if (!libraryUnreadable(null, storage)) saveAccountData(vaultId, activeData, storage);
   }
   return loadAccountData(vaultId, storage);
 }
 
+/** Decks people make themselves. */
+export const DECK_PREFIX = 'deck-';
+
 export function createSet(title: string, markdown: string, now: number): StudySet {
-  const id = `${now.toString(36)}-${hashId(markdown).slice(0, 6)}`;
-  return { id, title: title.trim() || 'Untitled set', markdown, createdAt: now, updatedAt: now };
+  const id = `${DECK_PREFIX}${now.toString(36)}-${hashId(markdown).slice(0, 6)}`;
+  return { id, title: title.trim() || 'Untitled deck', markdown, createdAt: now, updatedAt: now };
 }
 
 /**
@@ -263,10 +288,7 @@ export function withProgress(data: AppData, setId: string, progress: SetProgress
   return { ...data, progress: { ...data.progress, [setId]: progress } };
 }
 
-/**
- * Mastery ladder update: a correct answer climbs one box (unseen jumps to
- * "almost"), a wrong answer drops back to "learning".
- */
+/** Right moves a card up (a new card counts as known straight away), wrong puts it back in the learning pile. */
 export function recordAnswer(progress: SetProgress, cardId: string, correct: boolean, now: number): SetProgress {
   const card = progress.cards[cardId] ?? emptyCardProgress();
   const box = correct ? (Math.min(3, Math.max(1, card.box) + 1) as CardProgress['box']) : 1;
@@ -291,32 +313,64 @@ export function toggleStar(progress: SetProgress, cardId: string, now: number): 
   return { ...progress, cards: { ...progress.cards, [cardId]: { ...card, starred: !card.starred, last: now } } };
 }
 
-/** Average mastery of the given cards, 0–100. */
-export function masteryPercent(progress: SetProgress, cardIds: string[]): number {
-  if (cardIds.length === 0) return 0;
-  let total = 0;
-  for (const id of cardIds) total += progress.cards[id]?.box ?? 0;
-  return Math.round((total / (cardIds.length * 3)) * 100);
+/** A card is known when the last answer was right. */
+export function isKnown(progress: SetProgress, cardId: string): boolean {
+  return (progress.cards[cardId]?.box ?? 0) >= 2;
 }
 
-export function weakCardIds(progress: SetProgress, cardIds: string[]): Set<string> {
-  return new Set(cardIds.filter((id) => (progress.cards[id]?.box ?? 0) < 3));
+export function knownCount(progress: SetProgress, cardIds: string[]): number {
+  return cardIds.filter((id) => isKnown(progress, id)).length;
 }
 
-const EXPORT_FORMAT = 'recall-set';
-
-export function exportSetJson(set: StudySet): string {
-  return JSON.stringify(
-    { format: EXPORT_FORMAT, version: 1, title: set.title, markdown: set.markdown, exportedAt: set.updatedAt },
-    null,
-    2,
-  );
+/** Cards that still need work, including ones not seen yet. */
+export function learningIds(progress: SetProgress, cardIds: string[]): Set<string> {
+  return new Set(cardIds.filter((id) => !isKnown(progress, id)));
 }
 
-export function parseSetExport(json: string): { title: string; markdown: string } {
-  const raw: unknown = JSON.parse(json);
-  if (typeof raw !== 'object' || raw === null) throw new Error('Not a flashcard set export.');
-  const r = raw as Record<string, unknown>;
-  if (r.format !== EXPORT_FORMAT || typeof r.markdown !== 'string') throw new Error('Not a flashcard set export.');
-  return { title: typeof r.title === 'string' ? r.title : 'Imported set', markdown: r.markdown };
+/** When a deck was last studied, or 0. */
+export function lastStudied(progress: SetProgress | undefined): number {
+  return Object.values(progress?.cards ?? {}).reduce((latest, card) => Math.max(latest, card.last), 0);
+}
+
+const BACKUP_FORMAT = 'flashcards-backup';
+/** One deck saved on its own by earlier versions. */
+const SINGLE_FORMAT = 'recall-set';
+
+export interface BackupDeck {
+  title: string;
+  markdown: string;
+  progress: SetProgress;
+}
+
+export function exportBackup(data: AppData, sets: StudySet[], now: number): string {
+  return JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: 1,
+    savedAt: new Date(now).toISOString(),
+    decks: sets.map((set) => ({ title: set.title, markdown: set.markdown, progress: getProgress(data, set.id) })),
+  }, null, 1);
+}
+
+export function readBackup(json: string): BackupDeck[] {
+  const fail = () => new Error('That file isn’t a backup from this app.');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch {
+    throw fail();
+  }
+  if (typeof raw !== 'object' || raw === null) throw fail();
+  const file = raw as Record<string, unknown>;
+  const rows = file.format === BACKUP_FORMAT && Array.isArray(file.decks) ? file.decks : file.format === SINGLE_FORMAT ? [file] : null;
+  if (!rows) throw fail();
+  return rows.flatMap((row): BackupDeck[] => {
+    if (typeof row !== 'object' || row === null) return [];
+    const { title, markdown, progress } = row as Record<string, unknown>;
+    if (typeof markdown !== 'string' || !markdown.trim()) return [];
+    return [{
+      title: typeof title === 'string' && title.trim() ? title.trim() : 'Untitled deck',
+      markdown,
+      progress: sanitize({ progress: { deck: progress } }).progress.deck ?? { cards: {} },
+    }];
+  });
 }

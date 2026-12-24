@@ -1,11 +1,10 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CardsHome } from '../src/components/CardsHome';
-import { Library } from '../src/components/Library';
+import { Home } from '../src/components/Home';
 import { extractStudyMaterial } from '../src/lib/extract';
 import { ensureQuizletLibrary } from '../src/lib/quizlet-library';
-import { FINAL_MARKDOWN, FINAL_SET_ID, FINAL_SET_TITLE } from '../src/lib/sample';
+import { FINAL_MARKDOWN } from '../src/lib/course-decks';
 import { defaultData } from '../src/lib/store';
 
 const questions = [...FINAL_MARKDOWN.matchAll(/^Q: (.+)$/gm)].map((match) => match[1]);
@@ -59,20 +58,12 @@ describe('Final exam', () => {
     expect(draw?.definition).toContain('Branch j = k.');
   });
 
-  it('lists Final exam with the other CSCE 627 decks', () => {
+  it('lists Final exam on the home page under the course name', () => {
     const data = ensureQuizletLibrary(defaultData(), 100);
-    expect(data.sets.some((set) => set.id === FINAL_SET_ID && set.title === FINAL_SET_TITLE)).toBe(true);
-    const materialFor = (set: { markdown: string }) => extractStudyMaterial(set.markdown);
-    const sets = data.sets.map((set) => ({ set, material: materialFor(set) }));
-    const cards = renderToStaticMarkup(createElement(CardsHome, { sets, onStudy: () => {} }));
-    expect(cards).toContain(FINAL_SET_TITLE);
-    expect(cards).toContain('CSCE 627');
-    const library = renderToStaticMarkup(createElement(Library, {
-      data, materialFor, onImport: () => {}, onOpen: () => {}, onDelete: () => {},
-      onExport: () => {}, allowOwnerSets: true, canImport: true,
+    const html = renderToStaticMarkup(createElement(Home, {
+      data, decks: data.sets, cardsOf: (set) => extractStudyMaterial(set.markdown).terms, onOpen() {}, onNew() {}, onEdit() {}, onShare() {}, onDownload() {}, onRemove() {}, onBackup() {}, onRestore() {},
     }));
-    expect(library).toContain('Open Final exam');
-    expect(library).toMatch(/<input[^>]*name="import-target"[^>]*\/>Final exam<\/label>/);
-    expect(library).not.toContain('Remove Final exam');
+    expect(html).toContain('>Final exam<');
+    expect(html).toContain('CSCE 627, ');
   });
 });

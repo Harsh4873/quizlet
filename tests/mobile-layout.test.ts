@@ -37,48 +37,29 @@ function declarations(selector: string, source: string): string {
     .join(';');
 }
 
-const phone = mediaBlock('(max-width: 560px)');
+const phone = mediaBlock('(max-width: 620px)');
+const desktop = css.replace(phone, '');
 
 describe('flashcards on a phone', () => {
-  it('keeps focused search fields at 16px so iOS does not zoom the page', () => {
-    const rule = declarations('.input', phone);
-    const size = Number(rule.match(/font-size:\s*(\d+(?:\.\d+)?)px/)?.[1]);
-    expect(size).toBeGreaterThanOrEqual(16);
+  it('keeps text fields at 16px so iOS does not zoom the page', () => {
+    expect(declarations('body', desktop)).toMatch(/font:\s*16px/);
+    expect(declarations('.input', css)).not.toMatch(/font-size/);
   });
 
-  it('sizes the card from the visible screen height', () => {
-    expect(declarations('.flashcard', phone)).toMatch(/height:\s*min\(\d+dvh/);
+  it('sizes the card from the visible screen height, with room left for the buttons', () => {
+    const rule = declarations('.flashcard', phone);
+    expect(Number(rule.match(/height:\s*min\((\d+)dvh/)?.[1])).toBeLessThanOrEqual(56);
+    expect(declarations('.flashcard.has-figure', phone)).toBe(rule);
   });
 
-  it('keeps the place line on figure cards', () => {
-    expect(declarations('.flashcard.has-figure .face-section', css)).not.toMatch(/display:\s*none/);
-  });
-
-  it('caps figure cards with the same phone height', () => {
-    const rule = declarations('.flashcard.has-figure', phone);
-    expect(rule).toMatch(/min-height:\s*320px/);
-    expect(rule).toMatch(/height:\s*min\(64dvh/);
-    const desktop = css.replace(phone, '');
-    expect(declarations('.flashcard.has-figure', desktop)).toMatch(/min-height:\s*520px/);
-  });
-
-  it('keeps in-deck search available on a phone', () => {
-    expect(declarations('.flashcards .card-search', phone)).not.toMatch(/display:\s*none/);
-    expect(declarations('.card-index-study', phone)).not.toMatch(/display:\s*none/);
-  });
-
-  it('gives the grade buttons a full thumb-sized target', () => {
-    const rule = declarations('.grade-row .btn', phone);
-    const height = Number(rule.match(/min-height:\s*(\d+)px/)?.[1]);
-    expect(height).toBeGreaterThanOrEqual(44);
-    expect(rule).toMatch(/flex:\s*1/);
-  });
-
-  it('lets the two-row header scroll away', () => {
-    expect(declarations('.app-header', phone)).toMatch(/position:\s*relative/);
+  it('gives buttons, tabs and choices a full thumb-sized target', () => {
+    for (const selector of ['.btn', '.chip', '.tabs button', '.link-btn', '.input', '.more-items button']) {
+      expect(Number(declarations(selector, desktop).match(/min-height:\s*(\d+)px/)?.[1]), selector).toBeGreaterThanOrEqual(44);
+    }
+    expect(declarations('.grade', phone)).toMatch(/flex:\s*1/);
   });
 
   it('pads the header below the status bar when installed to the home screen', () => {
-    expect(declarations('.app-header', css.replace(phone, ''))).toMatch(/padding-top:\s*env\(safe-area-inset-top/);
+    expect(declarations('.top', desktop)).toMatch(/padding-top:\s*env\(safe-area-inset-top/);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { EXAM_MARKDOWN } from '../src/lib/sample';
+import { EXAM_MARKDOWN } from '../src/lib/course-decks';
 
 const questions = EXAM_MARKDOWN.match(/^Q: .+$/gm) ?? [];
 const answers = EXAM_MARKDOWN.match(/^A: .+$/gm) ?? [];

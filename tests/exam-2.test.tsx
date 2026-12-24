@@ -1,12 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CardsHome } from '../src/components/CardsHome';
-import { Library } from '../src/components/Library';
+import { Home } from '../src/components/Home';
 import { kindOf } from '../src/lib/card-kinds';
 import { extractStudyMaterial } from '../src/lib/extract';
-import { ensureQuizletLibrary, markExamImport } from '../src/lib/quizlet-library';
-import { EXAM_2_MARKDOWN, EXAM_2_SET_ID, EXAM_2_SET_TITLE, EXAM_SET_ID } from '../src/lib/sample';
+import { markExamImport } from '../src/lib/library-rules';
+import { ensureQuizletLibrary } from '../src/lib/quizlet-library';
+import { EXAM_2_MARKDOWN, EXAM_2_SET_ID, EXAM_2_SET_TITLE, EXAM_SET_ID } from '../src/lib/course-decks';
 import { defaultData, upsertSet } from '../src/lib/store';
 
 const questions = EXAM_2_MARKDOWN.match(/^Q: .+$/gm) ?? [];
@@ -55,14 +55,12 @@ describe('Exam 2 publishing', () => {
     expect(next.sets.find(s => s.id === EXAM_2_SET_ID)).toEqual(custom);
   });
 
-  it('shows Exam 2 in the CSCE 627 Cards list and the library actions', () => {
+  it('lists Exam 2 on the home page under the course name', () => {
     const data = ensureQuizletLibrary(defaultData(), 100);
-    const materialFor = (set: { markdown: string }) => extractStudyMaterial(set.markdown);
-    const cards = renderToStaticMarkup(createElement(CardsHome, { sets: data.sets.map(set => ({ set, material: materialFor(set) })), onStudy: () => {} }));
-    expect(cards).toContain('Exam 2');
-    expect(cards).toContain('47 cards');
-    const library = renderToStaticMarkup(createElement(Library, { data, materialFor, onImport: () => {}, onDelete: () => {}, onExport: () => {}, onOpen: () => {}, allowOwnerSets: true, canImport: true }));
-    expect(library).toContain('Open Exam 2');
-    expect(library).toContain('Import into');
+    const html = renderToStaticMarkup(createElement(Home, {
+      data, decks: data.sets, cardsOf: (set) => extractStudyMaterial(set.markdown).terms, onOpen() {}, onNew() {}, onEdit() {}, onShare() {}, onDownload() {}, onRemove() {}, onBackup() {}, onRestore() {},
+    }));
+    expect(html).toContain('>Exam 2<');
+    expect(html).toContain('CSCE 627, ');
   });
 });
